@@ -43,6 +43,9 @@ LOGIN_URL = "/login/"
 LOGOUT_REDIRECT_URL = "/"
 
 OLLAMA_API_URL = os.getenv("OLLAMA_API_URL", "http://localhost:11434/api")
+TEOR_ENABLED = os.getenv("TEOR_ENABLED", "False").lower() in ("true", "1", "yes")
+TEOR_API_URL = os.getenv("TEOR_API_URL", "http://localhost:8000")
+TEOR_REQUEST_TIMEOUT = int(os.getenv("TEOR_REQUEST_TIMEOUT", "300"))
 CHAT_MAX_CONTEXT_MESSAGES = int(os.getenv("CHAT_MAX_CONTEXT_MESSAGES", "50"))
 OLLAMA_MODELS_CACHE_SECONDS = int(os.getenv("OLLAMA_MODELS_CACHE_SECONDS", "60"))
 CHAT_MAX_IMAGE_SIZE_BYTES = int(
@@ -60,6 +63,15 @@ STATIC_URL = "/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 STATICFILES_DIRS = [BASE_DIR / "static"]
 
+STORAGES = {
+    "default": {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
+    },
+    "staticfiles": {
+        "BACKEND": "whitenoise.storage.CompressedStaticFilesStorage",
+    },
+}
+
 INSTALLED_APPS = [
     "django.contrib.admin",
     "django.contrib.auth",
@@ -76,6 +88,7 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     "django_prometheus.middleware.PrometheusBeforeMiddleware",
     "django.middleware.security.SecurityMiddleware",
+    "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",

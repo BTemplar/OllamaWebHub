@@ -12,6 +12,22 @@ from django.db.models.fields.files import FieldFile
 from PIL import Image
 
 
+def teor_persona_image_path(instance: Any, filename: str) -> str:
+    """
+    Build a unique upload path for a TEOR persona avatar.
+
+    Args:
+        instance: TeorPersona model instance.
+        filename (str): Original uploaded file name.
+
+    Returns:
+        str: Relative media path for storage.
+    """
+    ext = Path(filename).suffix.lower() or ".png"
+    user_id = getattr(instance, "user_id", None) or "unknown"
+    return f"teor_personas/user_{user_id}/{uuid.uuid4().hex}{ext}"
+
+
 def chat_message_image_path(instance: Any, filename: str) -> str:
     """
     Build a unique upload path for a chat message image.

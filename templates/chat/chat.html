@@ -4,23 +4,92 @@
 
 {% block extra_css %}
 <link rel="stylesheet" href="{% static 'css/pygments.css' %}">
-<link rel="stylesheet" href="{% static 'css/chat.css' %}">
+<link rel="stylesheet" href="{% static 'css/chat.css' %}?v=11">
 {% endblock %}
 
 {% block content %}
-<div class="container-fluid vh-100 d-flex flex-column">
-    <div class="row overflow-hidden glassmorphism d-flex flex-column bg-dark bg-opacity-25">
+<div class="container-fluid d-flex flex-column chat-page {% if ui_mode == 'teor' %}teor-mode{% endif %}">
+    {% if teor_enabled %}
+    <div class="mode-switch-bar glassmorphism mb-2 p-2">
+        <div class="d-flex align-items-center justify-content-between flex-wrap gap-2">
+            <div class="d-flex align-items-center gap-2">
+                <span class="text-muted small text-uppercase">Interface mode</span>
+                <form method="POST" action="{% url 'set_ui_mode' %}" class="d-inline mode-switch-form">
+                    {% csrf_token %}
+                    <input type="hidden" name="mode" value="ollama">
+                    <button type="submit"
+                            class="btn btn-sm {% if ui_mode != 'teor' %}btn-primary gradient-bg-btn{% else %}btn-outline-light{% endif %}">
+                        <i class="bi-robot"></i> Ollama
+                    </button>
+                </form>
+                <form method="POST" action="{% url 'set_ui_mode' %}" class="d-inline mode-switch-form">
+                    {% csrf_token %}
+                    <input type="hidden" name="mode" value="teor">
+                    <button type="submit"
+                            class="btn btn-sm {% if ui_mode == 'teor' %}btn-primary gradient-bg-btn teor-mode-btn{% else %}btn-outline-light{% endif %}">
+                        <i class="bi-stars"></i> TEOR
+                    </button>
+                </form>
+            </div>
+            {% if ui_mode == 'teor' %}
+            <button class="btn btn-sm btn-outline-light"
+                    data-bs-toggle="modal"
+                    data-bs-target="#teorProfileModal">
+                <i class="bi-person-badge"></i> My profile
+            </button>
+            {% endif %}
+        </div>
+    </div>
+    {% endif %}
+
+    <div class="row g-0 chat-layout-row glassmorphism bg-dark bg-opacity-25">
         <!-- Sidebar -->
-    <div class="chat-list overflow-auto col-md-3 p-3">
-        <div class="p-3 bg-dark glassmorphism">
-                <button class="btn btn-primary w-100 mb-3 gradient-bg-btn" data-bs-toggle="modal" data-bs-target="#newChatModal" data-models= {{ models|safe }}>
+        <div class="col-md-3 p-3 chat-list">
+            <div class="p-3 bg-dark glassmorphism h-100 overflow-auto">
+                {% if ui_mode == 'teor' %}
+                <button class="btn btn-primary w-100 mb-3 gradient-bg-btn teor-mode-btn"
+                        data-bs-toggle="modal"
+                        data-bs-target="#newPersonaModal">
+                    <i class="bi-plus-circle"></i> New Persona
+                </button>
+
+                <div class="persona-list">
+                    {% for persona in personas %}
+                    <a href="{% url 'teor_persona_detail' persona.id %}"
+                       data-persona-id="{{ persona.id }}"
+                       class="persona-item d-flex align-items-center gap-3 p-2 mb-2 text-decoration-none text-white rounded
+                              {% if persona == selected_persona %}active-chat{% endif %}">
+                        {% if persona.image %}
+                        <img src="{{ persona.image.url }}" class="persona-avatar" alt="{{ persona.name }}">
+                        {% else %}
+                        <div class="persona-avatar persona-avatar-placeholder">
+                            <i class="bi-person-hearts"></i>
+                        </div>
+                        {% endif %}
+                        <div class="flex-grow-1 min-width-0">
+                            <h6 class="mb-0 text-truncate">{{ persona.name }}</h6>
+                            <small class="text-muted text-truncate d-block">{{ persona.description|truncatechars:28 }}</small>
+                        </div>
+                    </a>
+                    {% empty %}
+                    <div class="text-center text-muted py-3">
+                        No personas yet
+                    </div>
+                    {% endfor %}
+                </div>
+                {% else %}
+                <button class="btn btn-primary w-100 mb-3 gradient-bg-btn"
+                        data-bs-toggle="modal"
+                        data-bs-target="#newChatModal"
+                        data-models="{{ models|safe }}">
                     <i class="bi-plus-circle"></i> New Chat
                 </button>
-                
+
                 <div>
                     {% for branch in branches %}
-                    <a href="{% url 'chat_detail' branch.id %}" 
-                       class="d-block p-3 mb-2 text-decoration-none text-white rounded 
+                    <a href="{% url 'chat_detail' branch.id %}"
+                       data-branch-id="{{ branch.id }}"
+                       class="d-block p-3 mb-2 text-decoration-none text-white rounded
                               {% if branch == selected_branch %}active-chat{% endif %}">
                         <div class="d-flex justify-content-between align-items-center">
                             <div>
@@ -29,7 +98,7 @@
                                 <small class="text-muted">{{ branch.description|truncatechars:20 }}</small>
                                 {% endif %}
                             </div>
-                            <span class="badge bg-primary rounded-pill">{{ branch.message_count }}</span>
+                            <span class="badge bg-primary rounded-pill branch-message-count">{{ branch.message_count }}</span>
                         </div>
                     </a>
                     {% empty %}
@@ -38,18 +107,98 @@
                     </div>
                     {% endfor %}
                 </div>
+                {% endif %}
             </div>
         </div>
 
         <!-- Main -->
-        <div class="col-md-9 p-2 overflow-auto d-flex flex-column chat-container">
+        <div class="col-md-9 p-2 d-flex flex-column chat-container">
             {% if selected_branch %}
-            <div class="d-flex flex-column h-100">
-                <!-- Chat header -->
-                <div class="d-flex justify-content-between align-items-center mb-4">
-                    <h3>{{ selected_branch.name }} (model: {{ selected_branch.selected_model }})</h3>
-                    {% if selected_branch.description != None%}
-                        <h4 class="text-muted">{{ selected_branch.description }}</h4>
+            <div class="d-flex flex-column h-100 min-h-0">
+                <div class="d-flex justify-content-between align-items-start mb-3 flex-shrink-0 gap-3">
+                    <div class="flex-grow-1 min-width-0">
+                        <h3 class="mb-1">
+                            {% if ui_mode == 'teor' and selected_persona %}
+                                {{ selected_persona.name }}
+                                <span class="badge teor-badge ms-2">TEOR</span>
+                            {% else %}
+                                {{ selected_branch.name }}
+                                <span class="text-muted fs-6">(model: {{ selected_branch.selected_model }})</span>
+                            {% endif %}
+                        </h3>
+                        {% if ui_mode == 'teor' and selected_persona %}
+                        <div class="teor-subtitle">
+                            {% if persona_gender_label %}
+                            &middot; {{ persona_gender_label|title }}, {{ selected_persona.age }}
+                            {% endif %}
+                            {% if selected_persona.trust is not None or selected_persona.affection is not None %}
+                            &middot;
+                            {% endif %}
+                        </div>
+                        {% if debug %}
+                        <div class="teor-debug-panel mt-2" id="teor-state-panel">
+                            <a class="teor-debug-toggle d-inline-flex align-items-center text-decoration-none"
+                               data-bs-toggle="collapse"
+                               href="#teor-debug-body"
+                               role="button"
+                               aria-expanded="false"
+                               aria-controls="teor-debug-body">
+                                <i class="bi bi-chevron-right teor-debug-chevron me-2"></i>
+                                <span class="teor-debug-title">TEOR debug</span>
+                            </a>
+                            <div class="collapse" id="teor-debug-body">
+                                <div class="teor-state-panel mt-2">
+                                    <div class="teor-state-row">
+                                        <span class="teor-state-label">Emotion</span>
+                                        <span class="teor-state-value" data-teor-field="emotion">
+                                            {% if selected_persona.last_emotion %}{{ selected_persona.last_emotion }}{% else %}—{% endif %}
+                                        </span>
+                                    </div>
+                                    <div class="teor-state-row">
+                                        <span class="teor-state-label">Amygdala</span>
+                                        <span class="teor-state-value" data-teor-field="amygdala">
+                                            {% if selected_persona.last_amygdala_state %}{{ selected_persona.last_amygdala_state }}{% else %}—{% endif %}
+                                        </span>
+                                    </div>
+                                    <div class="teor-state-row teor-ocean-row">
+                                        <span class="teor-state-label">OCEAN</span>
+                                        <span class="teor-state-value teor-ocean-values" data-teor-field="ocean">
+                                            {% if selected_persona.has_ocean %}
+                                            O {{ selected_persona.ocean_openness|floatformat:2 }}
+                                            · C {{ selected_persona.ocean_conscientiousness|floatformat:2 }}
+                                            · E {{ selected_persona.ocean_extraversion|floatformat:2 }}
+                                            · A {{ selected_persona.ocean_agreeableness|floatformat:2 }}
+                                            · N {{ selected_persona.ocean_neuroticism|floatformat:2 }}
+                                            {% else %}
+                                            —
+                                            {% endif %}
+                                        </span>
+                                    </div>
+                                    <div class="teor-state-row">
+                                        <span class="teor-state-label">Relation</span>
+                                        <span class="teor-state-value" data-teor-field="relationship">
+                                            {% if selected_persona.relationship_summary %}{{ selected_persona.relationship_summary }}{% else %}—{% endif %}
+                                        </span>
+                                    </div>
+                                    <div class="teor-state-row teor-metrics-row">
+                                        <span class="teor-state-label">Bond</span>
+                                        <span class="teor-state-value" data-teor-field="bond">
+                                            {% if selected_persona.trust is not None or selected_persona.affection is not None %}
+                                            trust {% if selected_persona.trust is not None %}{{ selected_persona.trust|floatformat:2 }}{% else %}—{% endif %}
+                                            · affection {% if selected_persona.affection is not None %}{{ selected_persona.affection|floatformat:2 }}{% else %}—{% endif %}
+                                            {% else %}
+                                            —
+                                            {% endif %}
+                                        </span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        {% endif %}
+                        {% endif %}
+                    </div>
+                    {% if ui_mode != 'teor' and selected_branch.description != None %}
+                    <h4 class="text-muted">{{ selected_branch.description }}</h4>
                     {% endif %}
                     <div class="dropdown">
                         <button class="btn btn-link text-white" type="button" data-bs-toggle="dropdown">
@@ -59,6 +208,15 @@
                             <li><a class="dropdown-item" href="#" data-bs-toggle="modal" data-bs-target="#deleteMessagesModal">
                                 <i class="bi-arrow-counterclockwise"></i> Clear messages
                             </a></li>
+                            {% if ui_mode == 'teor' and selected_persona %}
+                            <li><a class="dropdown-item" href="#" data-bs-toggle="modal" data-bs-target="#editPersonaAvatarModal">
+                                <i class="bi-image"></i> Change avatar
+                            </a></li>
+                            <li><hr class="dropdown-divider"></li>
+                            <li><a class="dropdown-item text-danger" href="#" data-bs-toggle="modal" data-bs-target="#deletePersonaModal">
+                                <i class="bi-trash"></i> Delete persona
+                            </a></li>
+                            {% elif ui_mode != 'teor' %}
                             <li><a class="dropdown-item" href="#" data-bs-toggle="modal" data-bs-target="#editChatModal">
                                 <i class="bi-gear"></i> Edit chat
                             </a></li>
@@ -66,50 +224,68 @@
                             <li><a class="dropdown-item text-danger" href="#" data-bs-toggle="modal" data-bs-target="#deleteChatModal">
                                 <i class="bi-trash"></i> Delete
                             </a></li>
+                            {% endif %}
                         </ul>
                     </div>
                 </div>
 
-                <!-- Messages -->
-                <div class="chat-messages-container flex-grow-1 overflow-auto mb-4" id="chat-messages">
-                    {% for msg in messages %}
-                    <div class="message-wrapper {% if msg.sender == 'user' %}user-message{% else %}bot-message{% endif %} mb-3"
+                <div class="chat-messages-container flex-grow-1 overflow-auto mb-3" id="chat-messages">
+                    {% for msg in chat_messages %}
+                    <div class="message-wrapper {% if msg.sender == 'user' %}user-message{% else %}bot-message{% endif %} mb-3{% if ui_mode == 'teor' and msg.sender == 'assistant' %} has-message-avatar{% endif %}"
                          data-message-id="{{ msg.id }}"
                          data-sender="{{ msg.sender }}">
+                        {% if ui_mode == 'teor' and msg.sender == 'assistant' %}
+                        {% if selected_persona.image %}
+                        <img src="{{ selected_persona.image.url }}"
+                             class="message-avatar"
+                             alt="{{ selected_persona.name }}">
+                        {% else %}
+                        <div class="message-avatar message-avatar-placeholder" aria-hidden="true">
+                            <i class="bi-person-hearts"></i>
+                        </div>
+                        {% endif %}
+                        {% endif %}
                         <div class="message-content p-3 rounded">
                             {% if msg.sender == 'user' and msg.image %}
-                                <img src="{{ msg.image.url }}"
-                                     class="message-thumbnail"
-                                     alt="Uploaded image" />
+                            <img src="{{ msg.image.url }}"
+                                 class="message-thumbnail"
+                                 alt="Uploaded image" />
                             {% endif %}
                             <div class="d-flex justify-content-between align-items-start mb-2 gap-2">
                                 <strong>
                                     {% if msg.sender == 'user' %}
-                                    <i class="bi-person me-2"></i>{{ request.user.username|title }}
+                                    <i class="bi-person me-2"></i>{{ display_name|title }}
                                     {% elif msg.sender == 'system' %}
                                     <i class="bi-exclamation-triangle me-2"></i>System
                                     {% else %}
-                                    <i class="bi-robot me-2"></i>Assistant
+                                    {% if ui_mode != 'teor' %}<i class="bi-robot me-2"></i>{% endif %}{% if ui_mode == 'teor' %}{{ selected_persona.name }}{% else %}Assistant{% endif %}
+                                    {% if debug and ui_mode == 'teor' and msg.emotion_label %}
+                                    <span class="badge teor-emotion-badge ms-2">{{ msg.emotion_label }}</span>
+                                    {% endif %}
                                     {% endif %}
                                 </strong>
                                 <div class="d-flex align-items-center gap-2">
                                     <div class="message-actions btn-group btn-group-sm">
-                                        {% if msg.sender == 'user' %}
+                                        {% if ui_mode != 'teor' and msg.sender == 'user' %}
                                         <button type="button" class="btn btn-outline-light btn-edit-message" title="Edit & regenerate">
                                             <i class="bi-pencil"></i>
                                         </button>
                                         {% endif %}
+                                        {% if msg.sender == 'assistant' %}
+                                        <button type="button" class="btn btn-outline-light btn-copy-message" title="Copy response">
+                                            <i class="bi-clipboard"></i>
+                                        </button>
+                                        {% endif %}
+                                        {% if ui_mode != 'teor' %}
                                         {% if msg.sender == 'user' or msg.sender == 'assistant' %}
                                         <button type="button" class="btn btn-outline-light btn-regenerate-message" title="Regenerate">
                                             <i class="bi-arrow-clockwise"></i>
                                         </button>
                                         {% endif %}
+                                        {% endif %}
                                     </div>
-                                    {% if msg.timestamp.date == today %}
-                                        <small class="text-muted message-time">today {{ msg.timestamp|time:"H:i" }}</small>
-                                    {% else %}
-                                        <small class="text-muted message-time">{{ msg.timestamp|date:"d.m.Y H:i" }}</small>
-                                    {% endif %}
+                                    <small class="text-muted message-time"
+                                           data-timestamp="{{ msg.timestamp|date:'c' }}">{{ msg.timestamp|date:"d.m.Y H:i" }}</small>
                                 </div>
                             </div>
 
@@ -141,54 +317,78 @@
                     {% endfor %}
                 </div>
 
-            <!-- Send message form -->
-            <div class="mt-auto">
-                <div id="overlay" class="overlay" style="display: none;"></div>
-                <form id="message-form" method="POST" enctype="multipart/form-data"
-                      action="{% url 'chat_stream' selected_branch.id %}"
-                      data-stream-url="{% url 'chat_stream' selected_branch.id %}"
-                      data-username="{{ request.user.username|escapejs }}"
-                      data-show-reasoning="{% if selected_branch.reasoning %}true{% else %}false{% endif %}">
-                    {% csrf_token %}
-                    <div class="input-group">
-                        {% if selected_branch.multimodal %}
+                <div class="chat-input-bar flex-shrink-0">
+                    <div id="overlay" class="overlay" style="display: none;"></div>
+                    <form id="message-form" method="POST" enctype="multipart/form-data"
+                          action="{% url 'chat_stream' selected_branch.id %}"
+                          data-stream-url="{% url 'chat_stream' selected_branch.id %}"
+                          data-branch-id="{{ selected_branch.id }}"
+                          data-username="{{ display_name|escapejs }}"
+                          data-teor-mode="{% if ui_mode == 'teor' %}true{% else %}false{% endif %}"
+                          data-debug="{% if debug %}true{% else %}false{% endif %}"
+                          data-assistant-label="{% if ui_mode == 'teor' and selected_persona %}{{ selected_persona.name|escapejs }}{% else %}Assistant{% endif %}"
+                          data-persona-avatar-url="{% if ui_mode == 'teor' and selected_persona and selected_persona.image %}{{ selected_persona.image.url }}{% endif %}"
+                          data-show-reasoning="{% if selected_branch.reasoning %}true{% else %}false{% endif %}">
+                        {% csrf_token %}
+                        <div class="input-group">
+                            {% if selected_branch.multimodal and ui_mode != 'teor' %}
                             <div class="file-upload">
                                 <input type="file" name="image" accept="image/*" id="fileInput">
                                 <label for="fileInput" class="upload-icon">
                                     <i class="fas fa-image fa-2x"></i>
                                 </label>
                             </div>
-                        {% endif %}
-                        <button type="button" id="expand-toggle" class="btn btn-link">
-                            <i class="bi bi-arrows-fullscreen expand-icon"></i>
-                        </button>
-                        <textarea name="message" 
-                                  id="message-input"
-                                  class="form-control"
-                                  placeholder="Enter your message here..."
-                                  rows="2"
-                                  style="resize: none"></textarea>
-                        
-                        <button type="submit" id="send-button" class="btn btn-primary gradient-bg-btn">
-                            <i class="bi-send"></i> Send
-                        </button>
-                        <button type="button" id="stop-button" class="btn btn-danger" style="display: none;">
-                            <i class="bi-stop-fill"></i> Stop
-                        </button>
-                    </div>
-                </form>
-            </div>
+                            {% endif %}
+                            <button type="button" id="expand-toggle" class="btn btn-link">
+                                <i class="bi bi-arrows-fullscreen expand-icon"></i>
+                            </button>
+                            <textarea name="message"
+                                      id="message-input"
+                                      class="form-control"
+                                      placeholder="{% if ui_mode == 'teor' %}Say something to {{ selected_persona.name }}...{% else %}Enter your message here...{% endif %}"
+                                      rows="2"
+                                      style="resize: none"></textarea>
+
+                            <button type="submit" id="send-button" class="btn btn-primary gradient-bg-btn">
+                                <i class="bi-send"></i> Send
+                            </button>
+                            <button type="button" id="stop-button" class="btn btn-danger" style="display: none;">
+                                <i class="bi-stop-fill"></i> Stop
+                            </button>
+                        </div>
+                    </form>
+                </div>
             </div>
             {% else %}
-            <!-- Main screen -->
             <div class="d-flex flex-column align-items-center justify-content-center h-100">
                 <div class="text-center py-5">
+                    {% if ui_mode == 'teor' %}
+                    <i class="bi-stars display-1 text-muted mb-4"></i>
+                    <h2 class="mb-3">TEOR Simulation</h2>
+                    <p class="lead text-muted">Create a persona or select one from the sidebar</p>
+                    {% if not teor_profile_complete %}
+                    <p class="text-warning">Fill in your profile before starting a dialogue</p>
+                    <button class="btn btn-outline-light btn-lg mt-2"
+                            data-bs-toggle="modal"
+                            data-bs-target="#teorProfileModal">
+                        <i class="bi-person-badge"></i> Set up profile
+                    </button>
+                    {% endif %}
+                    <button class="btn btn-primary btn-lg mt-3 gradient-bg-btn teor-mode-btn"
+                            data-bs-toggle="modal"
+                            data-bs-target="#newPersonaModal">
+                        <i class="bi-plus-circle"></i> Create Persona
+                    </button>
+                    {% else %}
                     <i class="bi-chat-dots display-1 text-muted mb-4"></i>
                     <h2 class="mb-3">Welcome to Ollama WebHub</h2>
                     <p class="lead text-muted">Select a chat from the sidebar or create a new one</p>
-                    <button class="btn btn-primary btn-lg mt-3 gradient-bg-btn" data-bs-toggle="modal" data-bs-target="#newChatModal">
+                    <button class="btn btn-primary btn-lg mt-3 gradient-bg-btn"
+                            data-bs-toggle="modal"
+                            data-bs-target="#newChatModal">
                         <i class="bi-plus-circle"></i> Start New Chat
                     </button>
+                    {% endif %}
                 </div>
             </div>
             {% endif %}
@@ -201,8 +401,16 @@
 
 {% block extra_js %}
 <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-<script src="{% static 'js/chat.js' %}?v=3"></script>
+<script src="{% static 'js/chat.js' %}?v=14"></script>
 <script src="{% static 'js/chat-file-upload.js' %}"></script>
 <script src="{% static 'js/chat-code-actions.js' %}"></script>
-<script src="{% static 'js/chat-modals.js' %}"></script>
+<script src="{% static 'js/chat-modals.js' %}?v=3"></script>
+{% if ui_mode == 'teor' and not teor_profile_complete %}
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const modal = document.getElementById('teorProfileModal');
+    if (modal) new bootstrap.Modal(modal).show();
+});
+</script>
+{% endif %}
 {% endblock %}

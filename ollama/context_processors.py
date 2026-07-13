@@ -25,4 +25,11 @@ def ollama_status(request: HttpRequest) -> dict[str, Any]:
             f"Ollama version: {version}" if version else "Ollama not available!"
         )
         cache.set(cache_key, version_label, settings.OLLAMA_MODELS_CACHE_SECONDS)
-    return {"ollama_version": version_label}
+    from ollama.teor_services import get_ui_mode
+
+    return {
+        "ollama_version": version_label,
+        "teor_enabled": settings.TEOR_ENABLED,
+        "ui_mode": get_ui_mode(request),
+        "debug": settings.DEBUG,
+    }

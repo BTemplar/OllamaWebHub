@@ -1,11 +1,42 @@
 document.addEventListener('DOMContentLoaded', function () {
+    function formatMessageTime(isoString) {
+        const date = isoString ? new Date(isoString) : new Date();
+        if (Number.isNaN(date.getTime())) return '';
+        const time = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        const now = new Date();
+        const isToday = date.toDateString() === now.toDateString();
+        if (isToday) return `today ${time}`;
+        return date.toLocaleString([], {
+            day: '2-digit',
+            month: '2-digit',
+            year: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+        });
+    }
+
+    function localizeServerMessageTimes(root) {
+        (root || document).querySelectorAll('.message-time[data-timestamp]').forEach((el) => {
+            const formatted = formatMessageTime(el.dataset.timestamp);
+            if (formatted) el.textContent = formatted;
+        });
+    }
+
+    // Format times before early-return so history is localized even without an open form.
+    localizeServerMessageTimes(document);
+
     const messagesContainer = document.getElementById('chat-messages');
     const form = document.getElementById('message-form');
     if (!form || !messagesContainer) return;
 
     const streamUrl = form.dataset.streamUrl;
+    const branchId = form.dataset.branchId;
     const username = form.dataset.username || 'You';
+    const assistantLabel = form.dataset.assistantLabel || 'Assistant';
+    const isTeorMode = form.dataset.teorMode === 'true';
+    const isDebug = form.dataset.debug === 'true';
     const showReasoning = form.dataset.showReasoning === 'true';
+    const personaAvatarUrl = form.dataset.personaAvatarUrl || '';
     const textarea = document.getElementById('message-input');
     const sendButton = document.getElementById('send-button');
     const stopButton = document.getElementById('stop-button');
@@ -22,6 +53,13 @@ document.addEventListener('DOMContentLoaded', function () {
         return form.querySelector('[name=csrfmiddlewaretoken]').value;
     }
 
+    function notifyError(message) {
+        if (!message) return;
+        if (typeof window.showAppToast === 'function') {
+            window.showAppToast(message, 'danger');
+        }
+    }
+
     function setStreamingState(active) {
         isStreaming = active;
         textarea.disabled = active;
@@ -34,9 +72,20 @@ document.addEventListener('DOMContentLoaded', function () {
         messagesContainer.scrollTop = messagesContainer.scrollHeight;
     }
 
-    function formatTime(isoString) {
-        const date = isoString ? new Date(isoString) : new Date();
-        return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    function updateBranchMessageCount(delta) {
+        if (!branchId || !delta) return;
+        const link = document.querySelector(`.chat-list a[data-branch-id="${branchId}"]`);
+        const badge = link?.querySelector('.branch-message-count');
+        if (!badge) return;
+        const current = parseInt(badge.textContent, 10) || 0;
+        badge.textContent = Math.max(0, current + delta);
+    }
+
+    function setMessageTime(el, isoString) {
+        if (!el) return;
+        const ts = isoString || new Date().toISOString();
+        el.dataset.timestamp = ts;
+        el.textContent = formatMessageTime(ts);
     }
 
     function renderMarkdown(text) {
@@ -52,45 +101,78 @@ document.addEventListener('DOMContentLoaded', function () {
 
     function actionButtonsHtml(sender) {
         let html = '';
-        if (sender === 'user') {
+        if (!isTeorMode && sender === 'user') {
             html += '<button type="button" class="btn btn-outline-light btn-edit-message" title="Edit & regenerate"><i class="bi-pencil"></i></button>';
         }
-        if (sender === 'user' || sender === 'assistant') {
+        if (sender === 'assistant') {
+            html += '<button type="button" class="btn btn-outline-light btn-copy-message" title="Copy response"><i class="bi-clipboard"></i></button>';
+        }
+        if (!isTeorMode && (sender === 'user' || sender === 'assistant')) {
             html += '<button type="button" class="btn btn-outline-light btn-regenerate-message" title="Regenerate"><i class="bi-arrow-clockwise"></i></button>';
         }
         return html;
     }
 
+    function messageAvatarHtml(sender) {
+        if (!isTeorMode || sender !== 'assistant') return '';
+        if (personaAvatarUrl) {
+            return `<img src="${personaAvatarUrl}" class="message-avatar" alt="${assistantLabel}">`;
+        }
+        return `<div class="message-avatar message-avatar-placeholder" aria-hidden="true"><i class="bi-person-hearts"></i></div>`;
+    }
+
     function createMessageBubble(sender, label, messageId) {
         const wrapper = document.createElement('div');
-        wrapper.className = `message-wrapper ${sender === 'user' ? 'user-message' : 'bot-message'} mb-3`;
+        const withAvatar = isTeorMode && sender === 'assistant';
+        wrapper.className = `message-wrapper ${sender === 'user' ? 'user-message' : 'bot-message'} mb-3${withAvatar ? ' has-message-avatar' : ''}`;
         if (messageId) wrapper.dataset.messageId = messageId;
         wrapper.dataset.sender = sender;
+        const headerIcon = sender === 'user'
+            ? `<i class="bi-person me-2"></i>${label}`
+            : sender === 'system'
+                ? '<i class="bi-exclamation-triangle me-2"></i>System'
+                : `${isTeorMode ? '' : '<i class="bi-robot me-2"></i>'}${assistantLabel}`;
         wrapper.innerHTML = `
+            ${messageAvatarHtml(sender)}
             <div class="message-content p-3 rounded">
                 <div class="d-flex justify-content-between align-items-start mb-2 gap-2">
-                    <strong>${sender === 'user'
-                        ? `<i class="bi-person me-2"></i>${label}`
-                        : sender === 'system'
-                            ? '<i class="bi-exclamation-triangle me-2"></i>System'
-                            : '<i class="bi-robot me-2"></i>Assistant'}</strong>
+                    <strong>${headerIcon}</strong>
                     <div class="d-flex align-items-center gap-2">
                         <div class="message-actions btn-group btn-group-sm">${actionButtonsHtml(sender)}</div>
-                        <small class="text-muted message-time">today ${formatTime()}</small>
+                        <small class="text-muted message-time"></small>
                     </div>
                 </div>
                 <div class="message-body">
                     <div class="message-text"></div>
                 </div>
             </div>`;
+        setMessageTime(wrapper.querySelector('.message-time'));
         return wrapper;
     }
 
     function getPlainTextFromMessage(wrapper) {
         const markdown = wrapper.querySelector('.content-markdown');
         if (markdown) return markdown.innerText.trim();
+        const live = wrapper.querySelector('.content-live');
+        if (live) return live.innerText.trim();
         const textEl = wrapper.querySelector('.message-text');
         return textEl ? textEl.innerText.trim() : '';
+    }
+
+    async function handleCopyMessage(wrapper) {
+        const text = getPlainTextFromMessage(wrapper);
+        if (!text) return;
+        try {
+            await navigator.clipboard.writeText(text);
+            const btn = wrapper.querySelector('.btn-copy-message');
+            const icon = btn?.querySelector('i');
+            if (icon) {
+                icon.classList.replace('bi-clipboard', 'bi-check-lg');
+                setTimeout(() => icon.classList.replace('bi-check-lg', 'bi-clipboard'), 2000);
+            }
+        } catch (err) {
+            console.error('Copy failed:', err);
+        }
     }
 
     function buildThinkSpoiler(thinkId, thinkingHtml, expanded) {
@@ -142,7 +224,7 @@ document.addEventListener('DOMContentLoaded', function () {
         }
         setMessageContent(bubble, data.content || '', '');
         if (data.timestamp) {
-            bubble.querySelector('.message-time').textContent = `today ${formatTime(data.timestamp)}`;
+            setMessageTime(bubble.querySelector('.message-time'), data.timestamp);
         }
         messagesContainer.appendChild(bubble);
         scrollToBottom();
@@ -154,7 +236,7 @@ document.addEventListener('DOMContentLoaded', function () {
         if (!wrapper) return appendUserMessage(data);
         setMessageContent(wrapper, data.content || '', '');
         if (data.timestamp) {
-            wrapper.querySelector('.message-time').textContent = `today ${formatTime(data.timestamp)}`;
+            setMessageTime(wrapper.querySelector('.message-time'), data.timestamp);
         }
         scrollToBottom();
     }
@@ -167,7 +249,7 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     function createAssistantStreamBubble() {
-        const bubble = createMessageBubble('assistant', 'Assistant');
+        const bubble = createMessageBubble('assistant', assistantLabel);
         const textEl = bubble.querySelector('.message-text');
         textEl.classList.add('streaming', 'streaming-cursor');
 
@@ -206,10 +288,69 @@ document.addEventListener('DOMContentLoaded', function () {
         state.bubble.dataset.sender = 'assistant';
         setMessageContent(state.bubble, state.content, state.thinking);
         if (data.timestamp) {
-            state.bubble.querySelector('.message-time').textContent =
-                `today ${formatTime(data.timestamp)}`;
+            setMessageTime(state.bubble.querySelector('.message-time'), data.timestamp);
+        }
+        if (isTeorMode && isDebug) {
+            updateTeorStatePanel(data);
+            if (data.emotion) {
+                setAssistantEmotionBadge(state.bubble, data.emotion);
+            }
         }
         scrollToBottom();
+    }
+
+    function formatTeorFloat(value) {
+        const num = Number(value);
+        if (!Number.isFinite(num)) return '—';
+        return num.toFixed(2);
+    }
+
+    function updateTeorStatePanel(data) {
+        const panel = document.getElementById('teor-state-panel');
+        if (!panel) return;
+
+        const setField = (name, text) => {
+            const el = panel.querySelector(`[data-teor-field="${name}"]`);
+            if (el) el.textContent = text || '—';
+        };
+
+        if (data.emotion) setField('emotion', data.emotion);
+        if (data.amygdala_state) setField('amygdala', data.amygdala_state);
+        if (data.relationship_summary) setField('relationship', data.relationship_summary);
+
+        const personality = data.personality || {};
+        if (Object.keys(personality).length) {
+            setField(
+                'ocean',
+                `O ${formatTeorFloat(personality.openness)}`
+                + ` · C ${formatTeorFloat(personality.conscientiousness)}`
+                + ` · E ${formatTeorFloat(personality.extraversion)}`
+                + ` · A ${formatTeorFloat(personality.agreeableness)}`
+                + ` · N ${formatTeorFloat(personality.neuroticism)}`
+            );
+        }
+
+        if (data.trust != null || data.affection != null) {
+            setField(
+                'bond',
+                `trust ${data.trust != null ? formatTeorFloat(data.trust) : '—'}`
+                + ` · affection ${data.affection != null ? formatTeorFloat(data.affection) : '—'}`
+            );
+        }
+
+        panel.dataset.hasState = 'true';
+    }
+
+    function setAssistantEmotionBadge(bubble, emotion) {
+        const strong = bubble.querySelector('.message-content strong');
+        if (!strong || !emotion) return;
+        let badge = strong.querySelector('.teor-emotion-badge');
+        if (!badge) {
+            badge = document.createElement('span');
+            badge.className = 'badge teor-emotion-badge ms-2';
+            strong.appendChild(badge);
+        }
+        badge.textContent = emotion;
     }
 
     function finalizeStoppedStream(state) {
@@ -258,6 +399,9 @@ document.addEventListener('DOMContentLoaded', function () {
         assistantState = null;
         setStreamingState(true);
 
+        const teorFailMsg = 'Не удалось подключиться к TEOR. Проверьте, что сервис запущен.';
+        const genericFailMsg = 'Connection error. Please try again.';
+
         try {
             const response = await fetch(streamUrl, {
                 method: 'POST',
@@ -269,14 +413,21 @@ document.addEventListener('DOMContentLoaded', function () {
                 signal: abortController.signal,
             });
 
-            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            if (!response.ok) {
+                const failMsg = isTeorMode ? teorFailMsg : genericFailMsg;
+                notifyError(failMsg);
+                appendSystemMessage(failMsg);
+                throw new Error(`HTTP ${response.status}`);
+            }
 
             await consumeSSEStream(response, {
                 truncated(data) {
                     removeMessagesByIds(data.removed_ids || []);
+                    updateBranchMessageCount(-(data.removed_ids?.length || 0));
                 },
                 user_message(data) {
                     appendUserMessage(data);
+                    updateBranchMessageCount(1);
                 },
                 message_updated(data) {
                     updateUserMessage(data);
@@ -302,11 +453,18 @@ document.addEventListener('DOMContentLoaded', function () {
                 done(data) {
                     if (!assistantState) assistantState = createAssistantStreamBubble();
                     finalizeAssistantStream(assistantState, data);
+                    updateBranchMessageCount(1);
                     assistantState = null;
                 },
                 error(data) {
-                    appendSystemMessage(data.message || 'Something went wrong', data.message_id);
-                    assistantState = null;
+                    if (assistantState?.bubble) {
+                        assistantState.bubble.remove();
+                        assistantState = null;
+                    }
+                    const text = data.message || (isTeorMode ? teorFailMsg : 'Something went wrong');
+                    appendSystemMessage(text, data.message_id);
+                    notifyError(text);
+                    updateBranchMessageCount(1);
                 },
             });
         } catch (error) {
@@ -316,7 +474,16 @@ document.addEventListener('DOMContentLoaded', function () {
                 return;
             }
             console.error('Stream error:', error);
-            appendSystemMessage('Connection error. Please try again.');
+            // Avoid duplicate toasts when !response.ok already notified.
+            if (!String(error.message || '').startsWith('HTTP ')) {
+                const failMsg = isTeorMode ? teorFailMsg : genericFailMsg;
+                notifyError(failMsg);
+                appendSystemMessage(failMsg);
+            }
+            if (assistantState?.bubble) {
+                assistantState.bubble.remove();
+                assistantState = null;
+            }
         } finally {
             abortController = null;
             setStreamingState(false);
@@ -392,9 +559,13 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     messagesContainer.addEventListener('click', (e) => {
-        if (isStreaming) return;
         const wrapper = e.target.closest('.message-wrapper');
         if (!wrapper) return;
+        if (e.target.closest('.btn-copy-message')) {
+            handleCopyMessage(wrapper);
+            return;
+        }
+        if (isStreaming) return;
         if (e.target.closest('.btn-edit-message')) {
             startEditMessage(wrapper);
         } else if (e.target.closest('.btn-regenerate-message')) {
