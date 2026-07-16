@@ -231,6 +231,9 @@
 
                 <div class="chat-messages-container flex-grow-1 overflow-auto mb-3" id="chat-messages">
                     {% for msg in chat_messages %}
+                    {% if msg.sender == 'tool' and not debug %}
+                    {% elif msg.sender == 'assistant' and msg.tool_calls and not msg.message and not debug %}
+                    {% else %}
                     <div class="message-wrapper {% if msg.sender == 'user' %}user-message{% else %}bot-message{% endif %} mb-3{% if ui_mode == 'teor' and msg.sender == 'assistant' %} has-message-avatar{% endif %}"
                          data-message-id="{{ msg.id }}"
                          data-sender="{{ msg.sender }}">
@@ -257,6 +260,8 @@
                                     <i class="bi-person me-2"></i>{{ display_name|title }}
                                     {% elif msg.sender == 'system' %}
                                     <i class="bi-exclamation-triangle me-2"></i>System
+                                    {% elif msg.sender == 'tool' %}
+                                    <i class="bi-wrench me-2"></i>Tool{% if msg.tool_name %}: {{ msg.tool_name }}{% endif %}
                                     {% else %}
                                     {% if ui_mode != 'teor' %}<i class="bi-robot me-2"></i>{% endif %}{% if ui_mode == 'teor' %}{{ selected_persona.name }}{% else %}Assistant{% endif %}
                                     {% if debug and ui_mode == 'teor' and msg.emotion_label %}
@@ -309,11 +314,37 @@
                                         </div>
                                     </div>
                                     {% endif %}
+                                    {% if debug and msg.sender == 'assistant' and msg.tool_calls %}
+                                    <div class="tool-trace mb-2">
+                                        {% for call in msg.tool_calls %}
+                                        <div class="tool-trace-line tool-call-line">
+                                            <i class="bi-box-arrow-up-right me-1"></i>
+                                            Called <code>{{ call.function.name }}</code>
+                                            {% if call.function.arguments %}
+                                            <span class="tool-trace-args">{{ call.function.arguments }}</span>
+                                            {% endif %}
+                                        </div>
+                                        {% endfor %}
+                                    </div>
+                                    {% endif %}
+                                    {% if msg.sender == 'tool' %}
+                                    {% if debug %}
+                                    <div class="tool-trace">
+                                        <div class="tool-trace-line tool-result-line">
+                                            <i class="bi-box-arrow-in-down-left me-1"></i>
+                                            Result
+                                            <pre class="tool-trace-result mb-0">{{ msg.message }}</pre>
+                                        </div>
+                                    </div>
+                                    {% endif %}
+                                    {% elif msg.message %}
                                     <div class="content-markdown">{{ msg.message|markdown }}</div>
+                                    {% endif %}
                                 </div>
                             </div>
                         </div>
                     </div>
+                    {% endif %}
                     {% endfor %}
                 </div>
 

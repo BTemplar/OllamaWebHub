@@ -39,6 +39,7 @@ class ChatBranch(models.Model):
     multimodal = models.BooleanField(default=False)
     think = models.BooleanField(default=False)
     reasoning = models.BooleanField(default=False)
+    tools_enabled = models.BooleanField(default=False)
     num_ctx = models.IntegerField(default=2048)
     engine = models.CharField(
         max_length=2,
@@ -84,6 +85,7 @@ class ChatMessage(models.Model):
         USER = "user", "User"
         ASSISTANT = "assistant", "Assistant"
         SYSTEM = "system", "System"
+        TOOL = "tool", "Tool"
 
     chat_branch = models.ForeignKey(
         ChatBranch, on_delete=models.CASCADE, related_name="messages"
@@ -92,6 +94,8 @@ class ChatMessage(models.Model):
     message = models.TextField()
     prompt = models.TextField(blank=True, null=True)
     think = models.TextField(blank=True, default="")
+    tool_calls = models.JSONField(default=list, blank=True)
+    tool_name = models.CharField(max_length=128, blank=True, default="")
     image = models.ImageField(
         upload_to=chat_message_image_path,
         blank=True,

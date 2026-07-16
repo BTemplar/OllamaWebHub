@@ -595,6 +595,45 @@
         min-width: 110px;
     }
 
+    .tool-trace {
+        font-size: 0.85rem;
+        color: rgba(255, 255, 255, 0.72);
+        border-left: 2px solid rgba(13, 218, 187, 0.45);
+        padding-left: 0.65rem;
+    }
+
+    .tool-trace-line {
+        margin-bottom: 0.35rem;
+    }
+
+    .tool-trace-line code {
+        color: #0ddabb;
+    }
+
+    .tool-trace-args {
+        display: inline-block;
+        margin-left: 0.25rem;
+        color: rgba(255, 255, 255, 0.55);
+        word-break: break-word;
+    }
+
+    .tool-trace-result {
+        margin-top: 0.25rem;
+        padding: 0.4rem 0.55rem;
+        background: rgba(0, 0, 0, 0.25);
+        border-radius: 6px;
+        white-space: pre-wrap;
+        word-break: break-word;
+        font-size: 0.8rem;
+        color: rgba(255, 255, 255, 0.78);
+    }
+
+    .message-wrapper[data-sender="tool"] .message-content {
+        background: rgba(13, 218, 187, 0.08) !important;
+        border: 1px solid rgba(13, 218, 187, 0.2);
+    }
+
+
     .teor-mode-btn {
         border: 0;
         color: #061018;

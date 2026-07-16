@@ -7,7 +7,7 @@ class ChatMessageInline(admin.TabularInline):
     model = ChatMessage
     extra = 0
     readonly_fields = ("timestamp",)
-    fields = ("sender", "message", "think", "emotion_label", "image", "timestamp")
+    fields = ("sender", "message", "think", "tool_name", "emotion_label", "image", "timestamp")
 
 
 @admin.register(ChatBranch)
@@ -19,9 +19,10 @@ class ChatBranchAdmin(admin.ModelAdmin):
         "request_type",
         "response_type",
         "multimodal",
+        "tools_enabled",
         "temperature",
     )
-    list_filter = ("request_type", "response_type", "multimodal", "think")
+    list_filter = ("request_type", "response_type", "multimodal", "think", "tools_enabled")
     search_fields = ("name", "user__username", "selected_model")
     inlines = [ChatMessageInline]
 

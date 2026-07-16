@@ -9,6 +9,11 @@ document.addEventListener('DOMContentLoaded', () => {
         .map((item) => item.trim().toLowerCase())
         .filter(Boolean);
 
+    const toolsModels = (document.getElementById('tools-models')?.dataset.models || '')
+        .split(';')
+        .map((item) => item.trim().toLowerCase())
+        .filter(Boolean);
+
     function bindRange(inputId, displayId) {
         const input = document.getElementById(inputId);
         const display = document.getElementById(displayId);
@@ -24,6 +29,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const multimodalCheckbox = document.getElementById(`${prefix}MultimodalCheckbox`);
         const thinkCheckbox = document.getElementById(`${prefix}ThinkCheckbox`);
         const reasoningCheckbox = document.getElementById(`${prefix}ReasoningCheckbox`);
+        const toolsCheckbox = document.getElementById(`${prefix}ToolsCheckbox`);
 
         if (!modelSelect) return;
 
@@ -51,10 +57,18 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!thinkCheckbox.checked) reasoningCheckbox.checked = false;
         }
 
+        function updateToolsCheckboxState() {
+            if (!toolsCheckbox) return;
+            const isAvailable = toolsModels.includes(getSelectedModel());
+            toolsCheckbox.disabled = !isAvailable;
+            if (!isAvailable) toolsCheckbox.checked = false;
+        }
+
         function refreshModelOptions() {
             updateMultimodalCheckboxState();
             updateThinkCheckboxState();
             updateReasoningCheckboxState();
+            updateToolsCheckboxState();
         }
 
         modelSelect.addEventListener('change', refreshModelOptions);

@@ -25,9 +25,11 @@ from .models import ChatBranch, ChatMessage, TeorPersona
 from .services import (
     build_ollama_messages,
     collect_ollama_response,
+    collect_ollama_with_tools,
     get_available_models,
     get_models_with_reasoning,
     get_multimodal_models,
+    get_tool_capable_models,
     iter_ollama_response,
 )
 from .sse import format_sse
@@ -132,6 +134,9 @@ def _apply_branch_from_post(branch: ChatBranch, post: Any) -> None:
     branch.multimodal = _checkbox_enabled(post, "multimodal")
     branch.think = _checkbox_enabled(post, "think")
     branch.reasoning = _checkbox_enabled(post, "reasoning")
+    branch.tools_enabled = _checkbox_enabled(post, "tools_enabled")
+    if branch.tools_enabled:
+        branch.request_type = ChatBranch.RequestType.CHAT
     branch.num_ctx = int(post.get("num_ctx", branch.num_ctx))
 
 
@@ -376,6 +381,7 @@ def _save_assistant_reply(
     full_content: str,
     full_thinking: str,
     emotion_label: str = "",
+    tool_calls: Optional[list[dict[str, Any]]] = None,
 ) -> ChatMessage:
     """
     Persist a completed assistant reply.
@@ -385,6 +391,7 @@ def _save_assistant_reply(
         full_content (str): Assistant message text.
         full_thinking (str): Assistant reasoning text.
         emotion_label (str): Optional TEOR emotion label.
+        tool_calls (Optional[list[dict[str, Any]]]): Optional tool call payloads.
 
     Returns:
         ChatMessage: Saved assistant message instance.
@@ -395,9 +402,42 @@ def _save_assistant_reply(
         message=full_content,
         think=full_thinking,
         emotion_label=emotion_label or "",
+        tool_calls=tool_calls or [],
     )
     MESSAGE_TYPES.labels(sender="assistant", has_image="False").inc()
     return assistant
+
+
+def _save_tool_turn(branch: ChatBranch, turn: dict[str, Any]) -> list[ChatMessage]:
+    """
+    Persist an assistant tool-call turn and its tool results.
+
+    Args:
+        branch (ChatBranch): Chat branch receiving the turn.
+        turn (dict[str, Any]): Tool turn payload with content, thinking,
+            tool_calls, and results.
+
+    Returns:
+        list[ChatMessage]: Saved assistant and tool messages.
+    """
+    saved: list[ChatMessage] = []
+    assistant = _save_assistant_reply(
+        branch,
+        turn.get("content") or "",
+        turn.get("thinking") or "",
+        tool_calls=turn.get("tool_calls") or [],
+    )
+    saved.append(assistant)
+    for result in turn.get("results") or []:
+        tool_msg = ChatMessage.objects.create(
+            chat_branch=branch,
+            sender=ChatMessage.Sender.TOOL,
+            message=result.get("content") or "",
+            tool_name=result.get("name") or "",
+        )
+        MESSAGE_TYPES.labels(sender="tool", has_image="False").inc()
+        saved.append(tool_msg)
+    return saved
 
 
 def _record_request_metrics(branch: ChatBranch, start_time: float) -> None:
@@ -593,32 +633,101 @@ def _streaming_assistant_reply(
     start_time = time.time()
     content_parts: list[str] = []
     thinking_parts: list[str] = []
+    saved_any = False
+    final_content = ""
+    final_thinking = ""
 
     yield from _yield_lead_events(user_message, removed_ids or [], lead_event)
     ollama_messages = build_ollama_messages(branch.messages)
 
     try:
         for chunk in iter_ollama_response(branch, ollama_messages):
-            if chunk["type"] == "content":
+            chunk_type = chunk.get("type")
+            if chunk_type == "content":
                 content_parts.append(chunk["text"])
-            elif chunk["type"] == "thinking":
+                yield format_sse("chunk", chunk)
+            elif chunk_type == "thinking":
                 thinking_parts.append(chunk["text"])
-            yield format_sse("chunk", chunk)
+                yield format_sse("chunk", chunk)
+            elif chunk_type == "tool_call":
+                yield format_sse(
+                    "tool_call",
+                    {
+                        "name": chunk.get("name") or "",
+                        "arguments": chunk.get("arguments") or {},
+                    },
+                )
+            elif chunk_type == "tool_result":
+                yield format_sse(
+                    "tool_result",
+                    {
+                        "name": chunk.get("name") or "",
+                        "content": chunk.get("content") or "",
+                    },
+                )
+            elif chunk_type == "tool_turn":
+                saved = _save_tool_turn(branch, chunk)
+                saved_any = True
+                content_parts = []
+                thinking_parts = []
+                yield format_sse(
+                    "tool_turn",
+                    {
+                        "message_ids": [msg.id for msg in saved],
+                        "tool_calls": chunk.get("tool_calls") or [],
+                        "results": chunk.get("results") or [],
+                    },
+                )
+            elif chunk_type == "final":
+                final_content = chunk.get("content") or ""
+                final_thinking = chunk.get("thinking") or ""
+                if chunk.get("error") and not final_content and not saved_any:
+                    system_msg = ChatMessage.objects.create(
+                        chat_branch=branch,
+                        sender=ChatMessage.Sender.SYSTEM,
+                        message=chunk["error"],
+                    )
+                    yield format_sse(
+                        "error",
+                        {"message": chunk["error"], "message_id": system_msg.id},
+                    )
+                    return
+            elif chunk_type == "tool_calls":
+                # Intermediate stream marker; agent loop handles execution.
+                continue
+            else:
+                yield format_sse("chunk", chunk)
 
-        full_content = "".join(content_parts)
-        full_thinking = "".join(thinking_parts)
+        if branch.tools_enabled:
+            full_content = final_content
+            full_thinking = final_thinking
+        else:
+            full_content = "".join(content_parts)
+            full_thinking = "".join(thinking_parts)
 
-        if full_content:
-            assistant = _save_assistant_reply(branch, full_content, full_thinking)
-            yield format_sse(
-                "done",
-                {
-                    "message_id": assistant.id,
-                    "content": full_content,
-                    "thinking": full_thinking,
-                    "timestamp": assistant.timestamp.isoformat(),
-                },
-            )
+        if full_content or saved_any:
+            if full_content or not saved_any:
+                assistant = _save_assistant_reply(branch, full_content, full_thinking)
+                yield format_sse(
+                    "done",
+                    {
+                        "message_id": assistant.id,
+                        "content": full_content,
+                        "thinking": full_thinking,
+                        "timestamp": assistant.timestamp.isoformat(),
+                    },
+                )
+            else:
+                # Tool turns saved but no final text; still close the stream.
+                yield format_sse(
+                    "done",
+                    {
+                        "message_id": None,
+                        "content": "",
+                        "thinking": "",
+                        "timestamp": None,
+                    },
+                )
         else:
             ERROR_COUNTER.labels(error_type="empty_response").inc()
             system_msg = ChatMessage.objects.create(
@@ -631,8 +740,8 @@ def _streaming_assistant_reply(
                 {"message": SYSTEM_ERROR_MESSAGE, "message_id": system_msg.id},
             )
     except GeneratorExit:
-        full_content = "".join(content_parts)
-        full_thinking = "".join(thinking_parts)
+        full_content = "".join(content_parts) or final_content
+        full_thinking = "".join(thinking_parts) or final_thinking
         if full_content:
             ChatMessage.objects.create(
                 chat_branch=branch,
@@ -696,6 +805,108 @@ def _onetime_assistant_reply(
     ollama_messages = build_ollama_messages(branch.messages)
 
     try:
+        if branch.tools_enabled:
+            saved_any = False
+            full_content = ""
+            full_thinking = ""
+            for chunk in collect_ollama_with_tools(branch, ollama_messages):
+                chunk_type = chunk.get("type")
+                if chunk_type == "tool_call":
+                    yield format_sse(
+                        "tool_call",
+                        {
+                            "name": chunk.get("name") or "",
+                            "arguments": chunk.get("arguments") or {},
+                        },
+                    )
+                elif chunk_type == "tool_result":
+                    yield format_sse(
+                        "tool_result",
+                        {
+                            "name": chunk.get("name") or "",
+                            "content": chunk.get("content") or "",
+                        },
+                    )
+                elif chunk_type == "tool_turn":
+                    saved = _save_tool_turn(branch, chunk)
+                    saved_any = True
+                    yield format_sse(
+                        "tool_turn",
+                        {
+                            "message_ids": [msg.id for msg in saved],
+                            "tool_calls": chunk.get("tool_calls") or [],
+                            "results": chunk.get("results") or [],
+                        },
+                    )
+                elif chunk_type == "final":
+                    full_content = chunk.get("content") or ""
+                    full_thinking = chunk.get("thinking") or ""
+                    if chunk.get("error") and not full_content and not saved_any:
+                        system_msg = ChatMessage.objects.create(
+                            chat_branch=branch,
+                            sender=ChatMessage.Sender.SYSTEM,
+                            message=chunk["error"],
+                        )
+                        yield format_sse(
+                            "error",
+                            {
+                                "message": chunk["error"],
+                                "message_id": system_msg.id,
+                            },
+                        )
+                        return
+
+            if full_content or not saved_any:
+                if not full_content and not saved_any:
+                    ERROR_COUNTER.labels(error_type="empty_response").inc()
+                    system_msg = ChatMessage.objects.create(
+                        chat_branch=branch,
+                        sender=ChatMessage.Sender.SYSTEM,
+                        message=SYSTEM_ERROR_MESSAGE,
+                    )
+                    yield format_sse(
+                        "error",
+                        {
+                            "message": SYSTEM_ERROR_MESSAGE,
+                            "message_id": system_msg.id,
+                        },
+                    )
+                    return
+                if full_content or not saved_any:
+                    assistant = _save_assistant_reply(
+                        branch, full_content, full_thinking
+                    )
+                    yield format_sse(
+                        "done",
+                        {
+                            "message_id": assistant.id,
+                            "content": full_content,
+                            "thinking": full_thinking,
+                            "timestamp": assistant.timestamp.isoformat(),
+                        },
+                    )
+                else:
+                    yield format_sse(
+                        "done",
+                        {
+                            "message_id": None,
+                            "content": "",
+                            "thinking": "",
+                            "timestamp": None,
+                        },
+                    )
+            else:
+                yield format_sse(
+                    "done",
+                    {
+                        "message_id": None,
+                        "content": "",
+                        "thinking": "",
+                        "timestamp": None,
+                    },
+                )
+            return
+
         full_content, full_thinking = collect_ollama_response(branch, ollama_messages)
 
         if full_content:
@@ -900,6 +1111,7 @@ def chat_view(
             "models": available_models,
             "multimodal": get_multimodal_models(),
             "reasoning": get_models_with_reasoning(),
+            "tool_models": get_tool_capable_models(),
             "gender_choices": GENDER_CHOICES,
             "persona_gender_label": gender_label(
                 selected_persona.gender if selected_persona else None

@@ -84,6 +84,17 @@
   <label class="form-check-label" for="{{ id_prefix }}ReasoningCheckbox">Show reasoning in UI</label>
 </div>
 
+<div class="mb-3 form-check">
+  <input type="checkbox"
+         class="form-check-input"
+         id="{{ id_prefix }}ToolsCheckbox"
+         name="tools_enabled"
+         value="True"
+         {% if branch.tools_enabled %}checked{% endif %}
+         disabled>
+  <label class="form-check-label" for="{{ id_prefix }}ToolsCheckbox">Tools enabled</label>
+</div>
+
 <div class="mb-3">
   <label class="form-label">Response delivery</label>
   <select name="response_type" class="form-select">

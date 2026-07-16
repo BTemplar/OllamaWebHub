@@ -171,9 +171,16 @@ class OllamaAPI:
         """
         prepared = []
         for message in messages:
-            entry = {"role": message["role"], "content": message.get("content", "")}
+            entry: dict[str, Any] = {
+                "role": message["role"],
+                "content": message.get("content", ""),
+            }
             if message.get("images"):
                 entry["images"] = message["images"]
+            if message.get("tool_calls"):
+                entry["tool_calls"] = message["tool_calls"]
+            if message.get("role") == "tool" and message.get("tool_name"):
+                entry["tool_name"] = message["tool_name"]
             prepared.append(entry)
         if system_prompt:
             prepared.insert(0, {"role": "system", "content": system_prompt})
@@ -204,6 +211,86 @@ class OllamaAPI:
         parts.append("assistant:")
         return "\n".join(parts)
 
+    @staticmethod
+    def _merge_tool_calls(
+        existing: list[dict[str, Any]], incoming: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """
+        Merge streamed tool_calls chunks into a complete list.
+
+        Args:
+            existing (list[dict[str, Any]]): Accumulated tool calls.
+            incoming (list[dict[str, Any]]): Tool calls from the latest chunk.
+
+        Returns:
+            list[dict[str, Any]]: Merged tool call payloads.
+        """
+        if not incoming:
+            return existing
+        if not existing:
+            return [dict(call) for call in incoming]
+
+        merged = [dict(call) for call in existing]
+        for index, call in enumerate(incoming):
+            while len(merged) <= index:
+                merged.append({"function": {"name": "", "arguments": {}}})
+            target = merged[index]
+            function = call.get("function") or {}
+            target_fn = target.setdefault("function", {})
+            if function.get("name"):
+                target_fn["name"] = function["name"]
+            if "arguments" in function:
+                args = function["arguments"]
+                if isinstance(args, str):
+                    previous = target_fn.get("arguments")
+                    if isinstance(previous, str):
+                        target_fn["arguments"] = previous + args
+                    elif previous in (None, {}):
+                        target_fn["arguments"] = args
+                    else:
+                        target_fn["arguments"] = args
+                else:
+                    target_fn["arguments"] = args
+            for key in ("id", "type"):
+                if key in call:
+                    target[key] = call[key]
+        return merged
+
+    @staticmethod
+    def _finalize_tool_calls(
+        tool_calls: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """
+        Normalize accumulated tool calls (parse JSON argument strings).
+
+        Args:
+            tool_calls (list[dict[str, Any]]): Accumulated tool calls.
+
+        Returns:
+            list[dict[str, Any]]: Tool calls with dict arguments where possible.
+        """
+        finalized = []
+        for call in tool_calls:
+            item = dict(call)
+            function = dict(item.get("function") or {})
+            arguments = function.get("arguments")
+            if isinstance(arguments, str):
+                text = arguments.strip()
+                if text:
+                    try:
+                        parsed = json.loads(text)
+                        if isinstance(parsed, dict):
+                            function["arguments"] = parsed
+                    except json.JSONDecodeError:
+                        pass
+                else:
+                    function["arguments"] = {}
+            elif arguments is None:
+                function["arguments"] = {}
+            item["function"] = function
+            finalized.append(item)
+        return finalized
+
     def _consume_chat_stream(self, response: Response) -> dict[str, Any]:
         """
         Aggregate a streaming chat response into a single payload.
@@ -212,10 +299,11 @@ class OllamaAPI:
             response (Response): Open streaming HTTP response.
 
         Returns:
-            dict[str, Any]: Combined message content and thinking text.
+            dict[str, Any]: Combined message content, thinking, and tool_calls.
         """
         content_parts = []
         thinking_parts = []
+        tool_calls: list[dict[str, Any]] = []
         for line in response.iter_lines(decode_unicode=True):
             if not line:
                 continue
@@ -229,12 +317,15 @@ class OllamaAPI:
                 content_parts.append(message["content"])
             if message.get("thinking"):
                 thinking_parts.append(message["thinking"])
-        return {
-            "message": {
-                "content": "".join(content_parts),
-                "thinking": "".join(thinking_parts),
-            }
+            if message.get("tool_calls"):
+                tool_calls = self._merge_tool_calls(tool_calls, message["tool_calls"])
+        result_message: dict[str, Any] = {
+            "content": "".join(content_parts),
+            "thinking": "".join(thinking_parts),
         }
+        if tool_calls:
+            result_message["tool_calls"] = self._finalize_tool_calls(tool_calls)
+        return {"message": result_message}
 
     def _consume_generate_stream(self, response: Response) -> dict[str, Any]:
         """
@@ -259,7 +350,7 @@ class OllamaAPI:
                 content_parts.append(chunk["response"])
         return {"message": {"content": "".join(content_parts), "thinking": ""}}
 
-    def iter_chat_stream(self, response: Response) -> Iterator[dict[str, str]]:
+    def iter_chat_stream(self, response: Response) -> Iterator[dict[str, Any]]:
         """
         Yield normalized chunks from a streaming chat response.
 
@@ -267,8 +358,9 @@ class OllamaAPI:
             response (Response): Open streaming HTTP response.
 
         Yields:
-            dict[str, str]: Chunk dictionaries with ``type`` and ``text`` keys.
+            dict[str, Any]: Content, thinking, or tool_calls chunks.
         """
+        tool_calls: list[dict[str, Any]] = []
         for line in response.iter_lines(decode_unicode=True):
             if not line:
                 continue
@@ -282,6 +374,13 @@ class OllamaAPI:
                 yield {"type": "content", "text": message["content"]}
             if message.get("thinking"):
                 yield {"type": "thinking", "text": message["thinking"]}
+            if message.get("tool_calls"):
+                tool_calls = self._merge_tool_calls(tool_calls, message["tool_calls"])
+        if tool_calls:
+            yield {
+                "type": "tool_calls",
+                "tool_calls": self._finalize_tool_calls(tool_calls),
+            }
 
     def iter_generate_stream(self, response: Response) -> Iterator[dict[str, str]]:
         """
@@ -332,7 +431,7 @@ class OllamaAPI:
 
     def stream_chat(
         self, model_name: str, messages: list[dict[str, Any]], **kwargs: Any
-    ) -> Iterator[dict[str, str]]:
+    ) -> Iterator[dict[str, Any]]:
         """
         Stream chat completion chunks for the given model and messages.
 
@@ -342,9 +441,9 @@ class OllamaAPI:
             **kwargs (Any): Additional generation options.
 
         Yields:
-            dict[str, str]: Normalized content and thinking chunks.
+            dict[str, Any]: Normalized content, thinking, and tool_calls chunks.
         """
-        data = {
+        data: dict[str, Any] = {
             "model": model_name,
             "messages": self.prepare_messages(
                 messages, kwargs.get("system_prompt")
@@ -353,8 +452,13 @@ class OllamaAPI:
             "stream": True,
             "options": self.build_options(kwargs),
         }
+        if kwargs.get("tools"):
+            data["tools"] = kwargs["tools"]
         response = self.open_stream("chat", data, timeout=kwargs.get("timeout", 300))
-        yield from self.iter_chat_stream(response)
+        try:
+            yield from self.iter_chat_stream(response)
+        finally:
+            response.close()
 
     def stream_generate(
         self, model_name: str, messages: list[dict[str, Any]], **kwargs: Any
@@ -439,7 +543,7 @@ class OllamaAPI:
         Returns:
             dict[str, Any]: Parsed API response or aggregated stream result.
         """
-        data = {
+        data: dict[str, Any] = {
             "model": model_name,
             "messages": self.prepare_messages(
                 messages, kwargs.get("system_prompt")
@@ -448,6 +552,8 @@ class OllamaAPI:
             "stream": kwargs.get("stream", False),
             "options": self.build_options(kwargs),
         }
+        if kwargs.get("tools"):
+            data["tools"] = kwargs["tools"]
         return self._post("chat", data, timeout=kwargs.get("timeout", 300))
 
     def generate_response(

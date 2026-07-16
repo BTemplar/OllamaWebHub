@@ -263,6 +263,11 @@ document.addEventListener('DOMContentLoaded', function () {
             textEl.appendChild(thinkSpoiler);
         }
 
+        const toolsEl = document.createElement('div');
+        toolsEl.className = 'tool-trace mb-2';
+        toolsEl.style.display = 'none';
+        textEl.appendChild(toolsEl);
+
         const contentEl = document.createElement('span');
         contentEl.className = 'content-live';
         textEl.appendChild(contentEl);
@@ -270,7 +275,60 @@ document.addEventListener('DOMContentLoaded', function () {
         messagesContainer.appendChild(bubble);
         scrollToBottom();
 
-        return { bubble, textEl, contentEl, thinkSpoiler, thinkContent, content: '', thinking: '' };
+        return {
+            bubble,
+            textEl,
+            contentEl,
+            toolsEl,
+            thinkSpoiler,
+            thinkContent,
+            content: '',
+            thinking: '',
+            toolMessageCount: 0,
+        };
+    }
+
+    function formatToolArgs(args) {
+        if (!args || (typeof args === 'object' && !Object.keys(args).length)) return '';
+        try {
+            return typeof args === 'string' ? args : JSON.stringify(args);
+        } catch (err) {
+            return String(args);
+        }
+    }
+
+    function appendToolCallLine(state, data) {
+        if (!isDebug || !state?.toolsEl) return;
+        state.toolsEl.style.display = '';
+        const line = document.createElement('div');
+        line.className = 'tool-trace-line tool-call-line';
+        const argsText = formatToolArgs(data.arguments);
+        line.innerHTML = `<i class="bi-box-arrow-up-right me-1"></i>Called <code></code>`;
+        line.querySelector('code').textContent = data.name || 'tool';
+        if (argsText) {
+            const args = document.createElement('span');
+            args.className = 'tool-trace-args';
+            args.textContent = argsText;
+            line.appendChild(document.createTextNode(' '));
+            line.appendChild(args);
+        }
+        state.toolsEl.appendChild(line);
+        scrollToBottom();
+    }
+
+    function appendToolResultLine(state, data) {
+        if (!isDebug || !state?.toolsEl) return;
+        state.toolsEl.style.display = '';
+        const line = document.createElement('div');
+        line.className = 'tool-trace-line tool-result-line';
+        line.innerHTML = `<i class="bi-box-arrow-in-down-left me-1"></i>Result from <code></code>`;
+        line.querySelector('code').textContent = data.name || 'tool';
+        const pre = document.createElement('pre');
+        pre.className = 'tool-trace-result mb-0';
+        pre.textContent = data.content || '';
+        line.appendChild(pre);
+        state.toolsEl.appendChild(line);
+        scrollToBottom();
     }
 
     function appendSystemMessage(message, messageId) {
@@ -286,7 +344,22 @@ document.addEventListener('DOMContentLoaded', function () {
         state.textEl.classList.remove('streaming', 'streaming-cursor');
         if (data.message_id) state.bubble.dataset.messageId = data.message_id;
         state.bubble.dataset.sender = 'assistant';
+
+        const toolsHtml = isDebug && state.toolsEl && state.toolsEl.childNodes.length
+            ? state.toolsEl.outerHTML
+            : '';
         setMessageContent(state.bubble, state.content, state.thinking);
+        if (toolsHtml) {
+            const textEl = state.bubble.querySelector('.message-text');
+            const markdown = textEl.querySelector('.content-markdown');
+            const toolsMount = document.createElement('div');
+            toolsMount.innerHTML = toolsHtml;
+            const toolsNode = toolsMount.firstElementChild;
+            if (toolsNode) {
+                if (markdown) textEl.insertBefore(toolsNode, markdown);
+                else textEl.appendChild(toolsNode);
+            }
+        }
         if (data.timestamp) {
             setMessageTime(state.bubble.querySelector('.message-time'), data.timestamp);
         }
@@ -450,10 +523,35 @@ document.addEventListener('DOMContentLoaded', function () {
                     }
                     scrollToBottom();
                 },
+                tool_call(data) {
+                    if (!assistantState) assistantState = createAssistantStreamBubble();
+                    appendToolCallLine(assistantState, data);
+                },
+                tool_result(data) {
+                    if (!assistantState) assistantState = createAssistantStreamBubble();
+                    appendToolResultLine(assistantState, data);
+                },
+                tool_turn(data) {
+                    if (!assistantState) assistantState = createAssistantStreamBubble();
+                    const ids = data.message_ids || [];
+                    assistantState.toolMessageCount += ids.length;
+                    // Prepare for the next model turn after tools execute.
+                    assistantState.content = '';
+                    assistantState.thinking = '';
+                    if (assistantState.contentEl) assistantState.contentEl.textContent = '';
+                    if (assistantState.thinkContent) {
+                        assistantState.thinkContent.innerHTML = '';
+                        if (assistantState.thinkSpoiler) {
+                            assistantState.thinkSpoiler.style.display = 'none';
+                        }
+                    }
+                    scrollToBottom();
+                },
                 done(data) {
                     if (!assistantState) assistantState = createAssistantStreamBubble();
                     finalizeAssistantStream(assistantState, data);
-                    updateBranchMessageCount(1);
+                    const count = 1 + (assistantState.toolMessageCount || 0);
+                    updateBranchMessageCount(data.message_id ? count : (assistantState.toolMessageCount || 0));
                     assistantState = null;
                 },
                 error(data) {
