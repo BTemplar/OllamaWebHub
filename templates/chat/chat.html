@@ -81,7 +81,7 @@
                 <button class="btn btn-primary w-100 mb-3 gradient-bg-btn"
                         data-bs-toggle="modal"
                         data-bs-target="#newChatModal"
-                        data-models="{{ models|safe }}">
+                        data-models="{{ models|join:', ' }}">
                     <i class="bi-plus-circle"></i> New Chat
                 </button>
 
@@ -128,11 +128,15 @@
                         </h3>
                         {% if ui_mode == 'teor' and selected_persona %}
                         <div class="teor-subtitle">
+                            You: {{ display_name }}
                             {% if persona_gender_label %}
                             &middot; {{ persona_gender_label|title }}, {{ selected_persona.age }}
                             {% endif %}
                             {% if selected_persona.trust is not None or selected_persona.affection is not None %}
                             &middot;
+                            {% if selected_persona.trust is not None %}trust {{ selected_persona.trust|floatformat:2 }}{% endif %}
+                            {% if selected_persona.trust is not None and selected_persona.affection is not None %} / {% endif %}
+                            {% if selected_persona.affection is not None %}affection {{ selected_persona.affection|floatformat:2 }}{% endif %}
                             {% endif %}
                         </div>
                         {% if debug %}

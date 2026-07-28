@@ -11,6 +11,7 @@ from django.db import close_old_connections
 from django.db.models import Count, QuerySet
 from django.http import HttpRequest, HttpResponse, StreamingHttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 from django_ratelimit.decorators import ratelimit
 from prometheus_client import Counter, Histogram
@@ -1159,8 +1160,14 @@ def save_teor_profile_view(request: HttpRequest) -> HttpResponse:
         messages.success(request, "TEOR profile saved locally")
         messages.warning(request, TEOR_CONNECTION_ERROR)
 
-    next_url = request.POST.get("next") or request.META.get("HTTP_REFERER") or "/teor/"
-    return redirect(next_url)
+    candidate = request.POST.get("next") or request.META.get("HTTP_REFERER") or "/teor/"
+    if not url_has_allowed_host_and_scheme(
+        candidate,
+        allowed_hosts={request.get_host()},
+        require_https=request.is_secure(),
+    ):
+        candidate = "/teor/"
+    return redirect(candidate)
 
 
 @require_POST

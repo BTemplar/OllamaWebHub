@@ -2,10 +2,11 @@ from django.conf import settings
 from django.contrib import admin
 from django.urls import include, path
 
-from core.views import metrics_view
+from core.views import health_view, metrics_view
 
 urlpatterns = [
     path("admin/", admin.site.urls),
+    path("health/", health_view, name="health"),
     path("", include("ollama.urls")),
     path("", include("accounts.urls")),
     path("metrics/", metrics_view, name="prometheus-metrics"),

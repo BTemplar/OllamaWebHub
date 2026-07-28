@@ -1,0 +1,63 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ollamawebhub
+      POSTGRES_USER: ollamawebhub
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ollamawebhub -d ollamawebhub"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  web:
+    build: .
+    ports:
+      # Default host port for Apache ProxyPass (override with WEB_PORT)
+      - "${WEB_PORT:-3000}:8000"
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgres://ollamawebhub:${POSTGRES_PASSWORD:-change-me}@db:5432/ollamawebhub
+      REDIS_URL: redis://redis:6379/0
+      GUNICORN_WORKERS: ${GUNICORN_WORKERS:-3}
+      GUNICORN_TIMEOUT: ${GUNICORN_TIMEOUT:-300}
+    volumes:
+      # Media on the host so Apache can Alias /media/ (same machine as Docker).
+      - ${MEDIA_HOST_PATH:-/var/www/ollamawebhub/media}:/app/media
+      # Static stays in the container volume; WhiteNoise serves it via Gunicorn.
+      - static_data:/app/staticfiles
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health/"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:
+  static_data:
