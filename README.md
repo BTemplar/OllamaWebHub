@@ -118,14 +118,68 @@ cp .env.example .env
 # Set at least:
 #   SECRET_KEY=<strong-random-value>
 #   DEBUG=False
-#   ALLOWED_HOSTS=gpt.example.com
-#   CSRF_TRUSTED_ORIGINS=https://gpt.example.com
+#   ALLOWED_HOSTS=app.example.com
+#   CSRF_TRUSTED_ORIGINS=https://app.example.com
 #   REGISTRATION_ENABLED=False
 #   POSTGRES_PASSWORD=<strong-password>
-#   OLLAMA_API_URL=http://host.docker.internal:11434/api
+#   OLLAMA_API_URL=http://172.17.0.1:11434/api
+#   TEOR_API_URL=http://172.17.0.1:59977
 ```
 
-Compose injects `DATABASE_URL` and `REDIS_URL` for the `web` service. Keep `ALLOWED_HOSTS` and `CSRF_TRUSTED_ORIGINS` on the **same** hostname (include `https://` in CSRF origins).
+Compose injects `DATABASE_URL` and `REDIS_URL` for the `web` service. Set `OLLAMA_API_URL` and `TEOR_API_URL` to the **Docker bridge gateway** when Ollama/TEOR run on the host — see [Host Ollama and TEOR from Docker](#host-ollama-and-teor-from-docker-linux).
+
+Keep `ALLOWED_HOSTS` and `CSRF_TRUSTED_ORIGINS` on the **same** hostname (include `https://` in CSRF origins).
+
+### Host Ollama and TEOR from Docker (Linux)
+
+When the app runs in Docker but **Ollama and TEOR run on the host** (systemd, not in this compose file), `localhost` inside the `web` container points at the container itself — not the NAS/PC where Ollama listens.
+
+**1. Find the Docker bridge gateway** (use this IP in `.env`):
+
+```bash
+docker compose exec web ip route | awk '/default/ {print $3}'
+# often 172.17.0.1 or 172.18.0.1
+```
+
+**2. Point the app at host services** (example gateway `172.17.0.1`):
+
+```env
+OLLAMA_API_URL=http://172.17.0.1:11434/api
+TEOR_ENABLED=True
+TEOR_API_URL=http://172.17.0.1:59977
+```
+
+**3. Ollama must listen beyond `127.0.0.1`.** Check on the host:
+
+```bash
+ss -tlnp | grep 11434
+```
+
+If you see `127.0.0.1:11434`, Docker cannot connect. Add to `/etc/systemd/system/ollama.service` under `[Service]`:
+
+```ini
+Environment="OLLAMA_HOST=0.0.0.0"
+```
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl restart ollama
+ss -tlnp | grep 11434   # expect 0.0.0.0:11434
+```
+
+Apply the same idea for TEOR if it only binds to localhost.
+
+**4. Verify from the container:**
+
+```bash
+docker compose exec web curl -fsS http://172.17.0.1:11434/api/version
+docker compose exec web curl -fsS http://172.17.0.1:59977/docs
+docker compose up -d --force-recreate web
+```
+
+**Security:** `OLLAMA_HOST=0.0.0.0` exposes Ollama on all host interfaces (LAN can reach port 11434 if the firewall allows). Do not forward port 11434 on your router. For a tighter setup, keep Ollama on `127.0.0.1` and use a host-side proxy (e.g. `socat` bound only to the Docker gateway IP) — see comments in `.env.example`.
+
+`host.docker.internal` is unreliable on Linux; prefer the gateway IP from step 1.
 
 ### 2. Start the stack
 
@@ -145,24 +199,22 @@ Important points:
 - Set `RequestHeader set X-Forwarded-Proto "https"` so Django cookies / HSTS work
 - `ProxyTimeout 300` and `flushpackets=on` for SSE chat streaming
 - Proxy `/` (including `/static/`) to Gunicorn; WhiteNoise handles static
-- `Alias /media/` to the host bind mount (`/var/www/gpt/media` by default in compose); `ProxyPass /media/ !`
+- `Alias /media/` to the host bind mount (`/var/www/ollamawebhub/media` by default in compose); `ProxyPass /media/ !`
 - Restrict `/metrics` with `Require ip` at Apache (and `AuthType None` if you use Basic Auth)
 
 Create the media dir once on the app host:
 
 ```bash
-sudo mkdir -p /var/www/gpt/media
-sudo chown 1000:1000 /var/www/gpt/media   # or the container appuser UID
+sudo mkdir -p /var/www/ollamawebhub/media
+sudo chown 1000:1000 /var/www/ollamawebhub/media   # or the container appuser UID
 ```
-
-You can remove the old `/var/www/gpt/staticfiles` Alias from Apache — it is unused after the switch to Docker.
 
 Reload Apache after enabling modules and the site.
 
 ### 4. Health check
 
 ```bash
-curl -fsS https://gpt.example.com/health/
+curl -fsS https://app.example.com/health/
 # {"status":"ok","database":"ok","cache":"ok"}
 ```
 
@@ -197,9 +249,9 @@ Copy `.env.example` to `.env` and adjust as needed:
 | `USE_X_FORWARDED_HOST` | Trust `X-Forwarded-Host` from Apache | `True` |
 | `SECURE_SSL_REDIRECT` | Redirect HTTP→HTTPS when `DEBUG=False` (keep `False` behind Apache TLS) | `False` |
 | `SECURE_HSTS_SECONDS` | HSTS max-age when `DEBUG=False` | `31536000` |
-| `OLLAMA_API_URL` | Ollama API base URL | `http://localhost:11434/api` |
+| `OLLAMA_API_URL` | Ollama API base URL | `http://localhost:11434/api` (use Docker gateway IP in compose; see README) |
 | `TEOR_ENABLED` | Enable TEOR UI mode and endpoints | `False` |
-| `TEOR_API_URL` | TEOR FastAPI base URL | `http://localhost:8000` |
+| `TEOR_API_URL` | TEOR FastAPI base URL | `http://localhost:8000` (use Docker gateway IP in compose) |
 | `TEOR_REQUEST_TIMEOUT` | TEOR HTTP timeout in seconds | `300` |
 | `CHAT_MAX_CONTEXT_MESSAGES` | Max messages sent to Ollama per request | `50` |
 | `CHAT_MAX_IMAGE_SIZE_BYTES` | Max upload size for chat images | `10485760` (10 MB) |
@@ -216,10 +268,18 @@ For TEOR mode, run the TEOR service separately, set `TEOR_ENABLED=True`, and poi
 
 ## Ollama setup
 
+Install and run Ollama on the host (or another machine on your LAN):
+
 ```bash
 ollama pull llama3
 ollama serve
 ```
+
+| Deploy mode | `OLLAMA_API_URL` |
+|-------------|------------------|
+| `runserver` / Gunicorn on the same host as Ollama | `http://localhost:11434/api` |
+| App in Docker, Ollama on the same host | `http://<docker-gateway>:11434/api` (see [Host Ollama and TEOR from Docker](#host-ollama-and-teor-from-docker-linux)) |
+| App in Docker, Ollama on another LAN host | `http://<that-host-ip>:11434/api` (Ollama must listen on `0.0.0.0`) |
 
 For vision models, pull a multimodal model (for example `llava`) and enable **Multimodal** when creating or editing a chat. For reasoning models, enable **Reasoning enabled** and optionally **Show reasoning in UI**. For tool-capable models, enable **Tools enabled**.
 

@@ -7,25 +7,43 @@ import os
 import sys
 import time
 
-import dj_database_url
 import psycopg
 
-database_url = os.environ.get("DATABASE_URL", "").strip()
-if not database_url:
-    print("DATABASE_URL is not set; skipping DB wait (SQLite mode).")
-    sys.exit(0)
+host = os.environ.get("POSTGRES_HOST", "").strip()
+if not host:
+    database_url = os.environ.get("DATABASE_URL", "").strip()
+    if not database_url:
+        print("Postgres is not configured; skipping DB wait (SQLite mode).")
+        sys.exit(0)
+    import dj_database_url
 
-cfg = dj_database_url.parse(database_url)
+    try:
+        cfg = dj_database_url.parse(database_url)
+    except Exception as exc:
+        print(f"Invalid DATABASE_URL: {exc}", file=sys.stderr)
+        sys.exit(1)
+    host = cfg.get("HOST") or "localhost"
+    port = cfg.get("PORT") or 5432
+    user = cfg.get("USER") or ""
+    password = cfg.get("PASSWORD") or ""
+    dbname = cfg.get("NAME") or ""
+else:
+    host = host
+    port = int(os.environ.get("POSTGRES_PORT", "5432"))
+    user = os.environ.get("POSTGRES_USER", "ollamawebhub")
+    password = os.environ.get("POSTGRES_PASSWORD", "")
+    dbname = os.environ.get("POSTGRES_DB", "ollamawebhub")
+
 deadline = time.time() + 60
 last_error = None
 while time.time() < deadline:
     try:
         with psycopg.connect(
-            host=cfg.get("HOST") or "localhost",
-            port=cfg.get("PORT") or 5432,
-            user=cfg.get("USER") or "",
-            password=cfg.get("PASSWORD") or "",
-            dbname=cfg.get("NAME") or "",
+            host=host,
+            port=port,
+            user=user,
+            password=password,
+            dbname=dbname,
             connect_timeout=3,
         ) as conn:
             conn.execute("SELECT 1")
@@ -67,6 +85,7 @@ PY
 fi
 
 echo "Running migrations..."
+python manage.py makemigrations --noinput
 python manage.py migrate --noinput
 
 echo "Collecting static files..."

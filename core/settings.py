@@ -122,8 +122,22 @@ TEMPLATES = [
 WSGI_APPLICATION = "core.wsgi.application"
 
 # Postgres when DATABASE_URL is set; otherwise SQLite for local development.
+_postgres_host = os.getenv("POSTGRES_HOST", "").strip()
 _database_url = os.getenv("DATABASE_URL", "").strip()
-if _database_url:
+if _postgres_host:
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.postgresql",
+            "NAME": os.getenv("POSTGRES_DB", "ollamawebhub"),
+            "USER": os.getenv("POSTGRES_USER", "ollamawebhub"),
+            "PASSWORD": os.getenv("POSTGRES_PASSWORD", ""),
+            "HOST": _postgres_host,
+            "PORT": os.getenv("POSTGRES_PORT", "5432"),
+            "CONN_MAX_AGE": 600,
+            "CONN_HEALTH_CHECKS": True,
+        }
+    }
+elif _database_url:
     DATABASES = {
         "default": dj_database_url.parse(
             _database_url,
