@@ -18,6 +18,10 @@ logger = logging.getLogger(__name__)
 
 MAX_TOOL_RESULT_LENGTH = 4000
 MAX_TEXT_INPUT_LENGTH = 8000
+MAX_CALC_AST_NODES = 64
+MAX_CALC_ABS_VALUE = 1e15
+MAX_CALC_POW_EXPONENT = 100
+MAX_CALC_POW_BASE_ABS = 1e6
 
 _BIN_OPS = {
     ast.Add: operator.add,
@@ -309,6 +313,11 @@ def _tool_get_current_datetime(_arguments: dict[str, Any]) -> str:
     return _truncate_result(f"{now.isoformat()} (timezone: UTC)")
 
 
+def _count_ast_nodes(node: ast.AST) -> int:
+    """Count nodes in an expression AST (DoS guard)."""
+    return sum(1 for _ in ast.walk(node))
+
+
 def _eval_ast(node: ast.AST) -> float | int:
     """
     Safely evaluate a numeric AST node.
@@ -320,18 +329,31 @@ def _eval_ast(node: ast.AST) -> float | int:
         float | int: Numeric result.
 
     Raises:
-        ValueError: If the expression contains unsupported nodes.
+        ValueError: If the expression contains unsupported nodes or exceeds limits.
     """
     if isinstance(node, ast.Expression):
         return _eval_ast(node.body)
     if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+        if abs(node.value) > MAX_CALC_ABS_VALUE:
+            raise ValueError("Number magnitude exceeds limit")
         return node.value
     if isinstance(node, ast.UnaryOp) and type(node.op) in _UNARY_OPS:
-        return _UNARY_OPS[type(node.op)](_eval_ast(node.operand))
+        value = _UNARY_OPS[type(node.op)](_eval_ast(node.operand))
+        if abs(value) > MAX_CALC_ABS_VALUE:
+            raise ValueError("Result magnitude exceeds limit")
+        return value
     if isinstance(node, ast.BinOp) and type(node.op) in _BIN_OPS:
         left = _eval_ast(node.left)
         right = _eval_ast(node.right)
-        return _BIN_OPS[type(node.op)](left, right)
+        if isinstance(node.op, ast.Pow):
+            if abs(left) > MAX_CALC_POW_BASE_ABS:
+                raise ValueError("Power base exceeds limit")
+            if abs(right) > MAX_CALC_POW_EXPONENT:
+                raise ValueError("Power exponent exceeds limit")
+        result = _BIN_OPS[type(node.op)](left, right)
+        if abs(result) > MAX_CALC_ABS_VALUE:
+            raise ValueError("Result magnitude exceeds limit")
+        return result
     raise ValueError("Unsupported expression")
 
 
@@ -340,6 +362,8 @@ def _tool_calculator(arguments: dict[str, Any]) -> str:
     expression = _require_str(arguments, "expression", max_len=500)
     try:
         tree = ast.parse(expression, mode="eval")
+        if _count_ast_nodes(tree) > MAX_CALC_AST_NODES:
+            return "Error: expression too complex"
         result = _eval_ast(tree)
     except (SyntaxError, ValueError, TypeError, ZeroDivisionError, OverflowError) as exc:
         return f"Error: {exc}"

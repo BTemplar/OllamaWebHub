@@ -5,24 +5,26 @@ Django settings for core project.
 from pathlib import Path
 import os
 
+import dj_database_url
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 load_dotenv(BASE_DIR / ".env")
 
+
+def _env_bool(name: str, default: str = "False") -> bool:
+    return os.getenv(name, default).lower() in ("true", "1", "yes")
+
+
 SECRET_KEY = os.getenv(
     "SECRET_KEY",
     "django-insecure-dev-only-change-in-production",
 )
 
-DEBUG = os.getenv("DEBUG", "True").lower() in ("true", "1", "yes")
+DEBUG = _env_bool("DEBUG", "True")
 
-REGISTRATION_ENABLED = os.getenv("REGISTRATION_ENABLED", "True").lower() in (
-    "true",
-    "1",
-    "yes",
-)
+REGISTRATION_ENABLED = _env_bool("REGISTRATION_ENABLED", "True")
 
 ALLOWED_HOSTS = [
     host.strip()
@@ -43,7 +45,7 @@ LOGIN_URL = "/login/"
 LOGOUT_REDIRECT_URL = "/"
 
 OLLAMA_API_URL = os.getenv("OLLAMA_API_URL", "http://localhost:11434/api")
-TEOR_ENABLED = os.getenv("TEOR_ENABLED", "False").lower() in ("true", "1", "yes")
+TEOR_ENABLED = _env_bool("TEOR_ENABLED", "False")
 TEOR_API_URL = os.getenv("TEOR_API_URL", "http://localhost:8000")
 TEOR_REQUEST_TIMEOUT = int(os.getenv("TEOR_REQUEST_TIMEOUT", "300"))
 CHAT_MAX_CONTEXT_MESSAGES = int(os.getenv("CHAT_MAX_CONTEXT_MESSAGES", "50"))
@@ -119,19 +121,57 @@ TEMPLATES = [
 
 WSGI_APPLICATION = "core.wsgi.application"
 
-DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.sqlite3",
-        "NAME": BASE_DIR / "db.sqlite3",
+# Postgres when DATABASE_URL is set; otherwise SQLite for local development.
+_postgres_host = os.getenv("POSTGRES_HOST", "").strip()
+_database_url = os.getenv("DATABASE_URL", "").strip()
+if _postgres_host:
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.postgresql",
+            "NAME": os.getenv("POSTGRES_DB", "ollamawebhub"),
+            "USER": os.getenv("POSTGRES_USER", "ollamawebhub"),
+            "PASSWORD": os.getenv("POSTGRES_PASSWORD", ""),
+            "HOST": _postgres_host,
+            "PORT": os.getenv("POSTGRES_PORT", "5432"),
+            "CONN_MAX_AGE": 600,
+            "CONN_HEALTH_CHECKS": True,
+        }
     }
-}
+elif _database_url:
+    DATABASES = {
+        "default": dj_database_url.parse(
+            _database_url,
+            conn_max_age=600,
+            conn_health_checks=True,
+        )
+    }
+else:
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": BASE_DIR / "db.sqlite3",
+        }
+    }
 
-CACHES = {
-    "default": {
-        "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
-        "LOCATION": "ollama-webhub",
+_redis_url = os.getenv("REDIS_URL", "").strip()
+if _redis_url:
+    CACHES = {
+        "default": {
+            "BACKEND": "django_redis.cache.RedisCache",
+            "LOCATION": _redis_url,
+            "OPTIONS": {
+                "CLIENT_CLASS": "django_redis.client.DefaultClient",
+            },
+            "KEY_PREFIX": "ollamawebhub",
+        }
     }
-}
+else:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": "ollama-webhub",
+        }
+    }
 
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
@@ -150,12 +190,25 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 DATA_UPLOAD_MAX_MEMORY_SIZE = CHAT_MAX_IMAGE_SIZE_BYTES
 FILE_UPLOAD_MAX_MEMORY_SIZE = CHAT_MAX_IMAGE_SIZE_BYTES
 
+# Trust Apache / reverse-proxy headers when terminating TLS upstream.
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+USE_X_FORWARDED_HOST = _env_bool("USE_X_FORWARDED_HOST", "True")
+
 if not DEBUG:
     SECURE_BROWSER_XSS_FILTER = True
     SECURE_CONTENT_TYPE_NOSNIFF = True
     X_FRAME_OPTIONS = "DENY"
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
+    SECURE_REFERRER_POLICY = "same-origin"
+    # Default False: TLS usually terminates at Apache; enabling redirect breaks
+    # direct HTTP healthchecks to Gunicorn (e.g. Docker HEALTHCHECK).
+    SECURE_SSL_REDIRECT = _env_bool("SECURE_SSL_REDIRECT", "False")
+    SECURE_HSTS_SECONDS = int(os.getenv("SECURE_HSTS_SECONDS", "31536000"))
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = _env_bool(
+        "SECURE_HSTS_INCLUDE_SUBDOMAINS", "False"
+    )
+    SECURE_HSTS_PRELOAD = _env_bool("SECURE_HSTS_PRELOAD", "False")
 
 LOGGING = {
     "version": 1,
