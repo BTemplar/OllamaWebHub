@@ -147,6 +147,7 @@ docker compose exec web ip route | awk '/default/ {print $3}'
 OLLAMA_API_URL=http://172.17.0.1:11434/api
 TEOR_ENABLED=True
 TEOR_API_URL=http://172.17.0.1:59977
+TEOR_API_KEY=<same-as-teor-service>
 ```
 
 **3. Ollama must listen beyond `127.0.0.1`.** Check on the host:
@@ -251,7 +252,8 @@ Copy `.env.example` to `.env` and adjust as needed:
 | `SECURE_HSTS_SECONDS` | HSTS max-age when `DEBUG=False` | `31536000` |
 | `OLLAMA_API_URL` | Ollama API base URL | `http://localhost:11434/api` (use Docker gateway IP in compose; see README) |
 | `TEOR_ENABLED` | Enable TEOR UI mode and endpoints | `False` |
-| `TEOR_API_URL` | TEOR FastAPI base URL | `http://localhost:8000` (use Docker gateway IP in compose) |
+| `TEOR_API_URL` | TEOR FastAPI base URL | `http://localhost:59977` (use Docker gateway IP in compose) |
+| `TEOR_API_KEY` | Shared secret sent as `X-API-Key` (must match TEOR’s `TEOR_API_KEY`; empty if TEOR runs in auth-free mode) | _(empty)_ |
 | `TEOR_REQUEST_TIMEOUT` | TEOR HTTP timeout in seconds | `300` |
 | `CHAT_MAX_CONTEXT_MESSAGES` | Max messages sent to Ollama per request | `50` |
 | `CHAT_MAX_IMAGE_SIZE_BYTES` | Max upload size for chat images | `10485760` (10 MB) |
@@ -264,7 +266,7 @@ Copy `.env.example` to `.env` and adjust as needed:
 
 When `DEBUG=False`, set a strong `SECRET_KEY`, configure `ALLOWED_HOSTS` and `CSRF_TRUSTED_ORIGINS`, and restrict metrics at Apache. Prefer Apache `Require ip` for `/metrics` over relying only on Django `REMOTE_ADDR` (which is often `127.0.0.1` behind a proxy).
 
-For TEOR mode, run the TEOR service separately, set `TEOR_ENABLED=True`, and point `TEOR_API_URL` at that service. Complete **My profile** in the UI before chatting with personas.
+For TEOR mode, run the TEOR service separately, set `TEOR_ENABLED=True`, and point `TEOR_API_URL` at that service. If TEOR has `TEOR_API_KEY` set, configure the same value in OWH as `TEOR_API_KEY` (sent as `X-API-Key` on all TEOR calls except the `/health` probe). Complete **My profile** in the UI before chatting with personas.
 
 ## Ollama setup
 

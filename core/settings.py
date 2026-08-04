@@ -46,7 +46,8 @@ LOGOUT_REDIRECT_URL = "/"
 
 OLLAMA_API_URL = os.getenv("OLLAMA_API_URL", "http://localhost:11434/api")
 TEOR_ENABLED = _env_bool("TEOR_ENABLED", "False")
-TEOR_API_URL = os.getenv("TEOR_API_URL", "http://localhost:8000")
+TEOR_API_URL = os.getenv("TEOR_API_URL", "http://localhost:59977")
+TEOR_API_KEY = os.getenv("TEOR_API_KEY", "")
 TEOR_REQUEST_TIMEOUT = int(os.getenv("TEOR_REQUEST_TIMEOUT", "300"))
 CHAT_MAX_CONTEXT_MESSAGES = int(os.getenv("CHAT_MAX_CONTEXT_MESSAGES", "50"))
 OLLAMA_MODELS_CACHE_SECONDS = int(os.getenv("OLLAMA_MODELS_CACHE_SECONDS", "60"))

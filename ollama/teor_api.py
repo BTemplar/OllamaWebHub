@@ -25,6 +25,7 @@ def get_teor_client() -> "TeorAPI":
         _client = TeorAPI(
             api_url=settings.TEOR_API_URL,
             timeout=settings.TEOR_REQUEST_TIMEOUT,
+            api_key=settings.TEOR_API_KEY,
         )
     return _client
 
@@ -32,20 +33,40 @@ def get_teor_client() -> "TeorAPI":
 class TeorAPI:
     """HTTP client for the TEOR FastAPI service."""
 
-    def __init__(self, api_url: str, timeout: int = 300) -> None:
+    def __init__(
+        self,
+        api_url: str,
+        timeout: int = 300,
+        api_key: str = "",
+    ) -> None:
         """
         Initialize the API client.
 
         Args:
-            api_url (str): TEOR base URL, e.g. ``http://localhost:8000``.
+            api_url (str): TEOR base URL, e.g. ``http://localhost:59977``.
             timeout (int): Request timeout in seconds.
+            api_key (str): Optional ``TEOR_API_KEY``; sent as ``X-API-Key``.
         """
         self.api_url = api_url.rstrip("/")
         self.timeout = timeout
+        self.api_key = (api_key or "").strip()
 
     def _url(self, endpoint: str) -> str:
         """Build an absolute URL for an endpoint path."""
         return f"{self.api_url}/{endpoint.lstrip('/')}"
+
+    def _headers(self) -> dict[str, str]:
+        """
+        Build request headers.
+
+        When ``TEOR_API_KEY`` is set on the TEOR service, all endpoints except
+        ``GET /health`` require ``X-API-Key``. An empty key means TEOR is in
+        auth-free dev mode; the header is omitted.
+        """
+        headers: dict[str, str] = {}
+        if self.api_key:
+            headers["X-API-Key"] = self.api_key
+        return headers
 
     def _post(self, endpoint: str, data: dict[str, Any]) -> dict[str, Any]:
         """
@@ -64,6 +85,7 @@ class TeorAPI:
         response = requests.post(
             self._url(endpoint),
             json=data,
+            headers=self._headers(),
             timeout=self.timeout,
         )
         response.raise_for_status()
@@ -73,6 +95,9 @@ class TeorAPI:
         self,
         endpoint: str,
         params: Optional[dict[str, Any]] = None,
+        *,
+        timeout: Optional[int] = None,
+        auth: bool = True,
     ) -> Any:
         """
         Send a GET request to TEOR.
@@ -80,6 +105,8 @@ class TeorAPI:
         Args:
             endpoint (str): Endpoint path.
             params (Optional[dict[str, Any]]): Query parameters.
+            timeout (Optional[int]): Override the default request timeout.
+            auth (bool): When False, omit ``X-API-Key`` (for ``GET /health``).
 
         Returns:
             Any: Parsed JSON response.
@@ -87,10 +114,12 @@ class TeorAPI:
         Raises:
             requests.exceptions.RequestException: If the HTTP request fails.
         """
+        headers = self._headers() if auth else {}
         response = requests.get(
             self._url(endpoint),
             params=params,
-            timeout=self.timeout,
+            headers=headers,
+            timeout=self.timeout if timeout is None else timeout,
         )
         response.raise_for_status()
         return response.json()
@@ -112,6 +141,7 @@ class TeorAPI:
         response = requests.patch(
             self._url(endpoint),
             json=data,
+            headers=self._headers(),
             timeout=self.timeout,
         )
         response.raise_for_status()
@@ -130,7 +160,11 @@ class TeorAPI:
         Raises:
             requests.exceptions.RequestException: If the HTTP request fails.
         """
-        response = requests.delete(self._url(endpoint), timeout=self.timeout)
+        response = requests.delete(
+            self._url(endpoint),
+            headers=self._headers(),
+            timeout=self.timeout,
+        )
         response.raise_for_status()
         return response.json()
 
@@ -344,9 +378,48 @@ class TeorAPI:
         """
         return self._delete(f"persona/{persona_id}")
 
+    def get_internal_state(self, persona_id: str) -> dict[str, Any]:
+        """
+        Fetch debug neuro/amygdala state (requires ``TEOR_DEBUG_STATE=1``).
+
+        Args:
+            persona_id (str): TEOR Persona id.
+
+        Returns:
+            dict[str, Any]: Internal state payload.
+        """
+        return self._get(f"persona/{persona_id}/internal_state")
+
+    def health(self, timeout: int = 5) -> dict[str, Any]:
+        """
+        Probe TEOR process liveness via ``GET /health`` (no API key required).
+
+        Args:
+            timeout (int): Probe timeout in seconds.
+
+        Returns:
+            dict[str, Any]: Health payload from TEOR.
+        """
+        return self._get("health", timeout=timeout, auth=False)
+
+    def ready(self, timeout: int = 5) -> dict[str, Any]:
+        """
+        Probe TEOR readiness via ``GET /ready`` (Postgres, optional Ollama).
+
+        Args:
+            timeout (int): Probe timeout in seconds.
+
+        Returns:
+            dict[str, Any]: Readiness payload from TEOR.
+        """
+        return self._get("ready", timeout=timeout)
+
     def is_available(self, timeout: int = 5) -> bool:
         """
-        Check whether the TEOR HTTP API responds.
+        Check whether the TEOR HTTP API responds on ``GET /health``.
+
+        Uses the auth-free liveness endpoint so the probe works even when
+        ``TEOR_API_KEY`` is configured on the TEOR service.
 
         Args:
             timeout (int): Probe timeout in seconds.
@@ -355,7 +428,7 @@ class TeorAPI:
             bool: True when the service is reachable.
         """
         try:
-            response = requests.get(f"{self.api_url}/docs", timeout=timeout)
+            response = requests.get(self._url("health"), timeout=timeout)
             return response.status_code < 500
         except requests.exceptions.RequestException:
             return False
